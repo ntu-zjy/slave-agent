@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>牛马 Agent - 下班前 3 分钟，把今天能写的事捞出来</title>
+  <meta name="description" content="牛马 Agent 是一款 macOS 本地工作记忆助手，低打扰记录工作素材，下班前生成日报、站会稿和待跟进事项。">
+  <link rel="icon" href="assets/brand-icon.png">
+  <link rel="apple-touch-icon" href="assets/brand-icon.png">
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #16181d;
+      --muted: #636b78;
+      --line: #dfe3ea;
+      --paper: #f7f8fb;
+      --panel: #ffffff;
+      --blue: #2563eb;
+      --green: #0f8f6f;
+      --amber: #b7791f;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", sans-serif;
+      color: var(--ink);
+      background: var(--paper);
+      letter-spacing: 0;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .nav {
+      position: fixed;
+      z-index: 10;
+      top: 0;
+      left: 0;
+      right: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px clamp(20px, 5vw, 72px);
+      color: #fff;
+      background: rgba(10, 12, 16, 0.68);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      display: block;
+      border-radius: 7px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+    }
+
+    .nav-links {
+      display: flex;
+      gap: 22px;
+      font-size: 14px;
+      color: rgba(255, 255, 255, 0.82);
+    }
+
+    .hero {
+      min-height: 88vh;
+      display: flex;
+      align-items: flex-end;
+      padding: 128px clamp(20px, 5vw, 72px) 64px;
+      color: #fff;
+      background-image:
+        radial-gradient(circle at 72% 32%, rgba(37, 99, 235, 0.2), transparent 34%),
+        linear-gradient(90deg, rgba(4, 7, 13, 0.9), rgba(4, 7, 13, 0.58) 45%, rgba(4, 7, 13, 0.18)),
+        url("assets/hero-generated.png");
+      background-size: cover;
+      background-position: center center;
+    }
+
+    .hero-copy {
+      max-width: 760px;
+    }
+
+    .eyebrow {
+      margin: 0 0 16px;
+      font-size: 14px;
+      font-weight: 700;
+      color: #b9f4dc;
+    }
+
+    h1 {
+      margin: 0;
+      max-width: 780px;
+      font-size: clamp(44px, 7vw, 92px);
+      line-height: 0.98;
+      font-weight: 800;
+    }
+
+    .hero-subtitle {
+      margin: 22px 0 0;
+      max-width: 660px;
+      font-size: clamp(18px, 2vw, 24px);
+      line-height: 1.55;
+      color: rgba(255, 255, 255, 0.86);
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 32px;
+    }
+
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: 0 18px;
+      border-radius: 8px;
+      font-weight: 700;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: rgba(255, 255, 255, 0.92);
+      color: var(--ink);
+    }
+
+    .button.secondary {
+      background: rgba(255, 255, 255, 0.1);
+      color: #fff;
+    }
+
+    .section {
+      padding: 72px clamp(20px, 5vw, 72px);
+    }
+
+    .section-header {
+      max-width: 760px;
+      margin-bottom: 30px;
+    }
+
+    .section-kicker {
+      margin: 0 0 10px;
+      color: var(--green);
+      font-weight: 800;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: clamp(30px, 4vw, 52px);
+      line-height: 1.12;
+    }
+
+    .lead {
+      margin: 14px 0 0;
+      color: var(--muted);
+      font-size: 18px;
+      line-height: 1.7;
+    }
+
+    .feature-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .feature {
+      min-height: 176px;
+      padding: 22px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+
+    .feature strong {
+      display: block;
+      margin-bottom: 10px;
+      font-size: 20px;
+    }
+
+    .feature p {
+      margin: 0;
+      color: var(--muted);
+      line-height: 1.7;
+    }
+
+    .proof {
+      background: #10141b;
+      color: #fff;
+    }
+
+    .proof-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.12fr) minmax(300px, 0.88fr);
+      gap: 34px;
+      align-items: center;
+    }
+
+    .carousel {
+      min-width: 0;
+    }
+
+    .carousel-frame {
+      overflow: hidden;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: #171d26;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.28);
+    }
+
+    .carousel-track {
+      display: flex;
+      transition: transform 420ms ease;
+      will-change: transform;
+    }
+
+    .carousel-slide {
+      flex: 0 0 100%;
+      margin: 0;
+    }
+
+    .carousel-slide img {
+      width: 100%;
+      display: block;
+      aspect-ratio: 1.36;
+      object-fit: contain;
+      background: #eef0f4;
+    }
+
+    .slide-caption {
+      min-height: 116px;
+      padding: 18px 20px 20px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(8, 12, 18, 0.9);
+    }
+
+    .slide-caption strong {
+      display: block;
+      font-size: 19px;
+      margin-bottom: 8px;
+    }
+
+    .slide-caption p {
+      margin: 0;
+      color: rgba(255, 255, 255, 0.72);
+      line-height: 1.65;
+    }
+
+    .proof .lead {
+      color: rgba(255, 255, 255, 0.74);
+    }
+
+    .carousel-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-top: 26px;
+    }
+
+    .carousel-button {
+      width: 42px;
+      height: 42px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      font-size: 24px;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .carousel-button:hover {
+      background: rgba(255, 255, 255, 0.16);
+    }
+
+    .carousel-dots {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .carousel-dots button {
+      width: 9px;
+      height: 9px;
+      padding: 0;
+      border: 0;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.32);
+      cursor: pointer;
+      font-size: 0;
+    }
+
+    .carousel-dots button[aria-current="true"] {
+      width: 26px;
+      background: #86efac;
+    }
+
+    .checks {
+      display: grid;
+      gap: 14px;
+      margin-top: 24px;
+    }
+
+    .check {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      color: rgba(255, 255, 255, 0.86);
+    }
+
+    .check span {
+      color: #86efac;
+      font-weight: 800;
+    }
+
+    .workflow {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .step {
+      border-top: 3px solid var(--blue);
+      padding: 18px 0 0;
+    }
+
+    .step:nth-child(2) {
+      border-color: var(--green);
+    }
+
+    .step:nth-child(3) {
+      border-color: var(--amber);
+    }
+
+    .step:nth-child(4) {
+      border-color: #7c3aed;
+    }
+
+    .step b {
+      display: block;
+      margin-bottom: 8px;
+      font-size: 18px;
+    }
+
+    .step p {
+      margin: 0;
+      color: var(--muted);
+      line-height: 1.7;
+    }
+
+    .download {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      border-top: 1px solid var(--line);
+      background: #fff;
+    }
+
+    .download p {
+      margin: 10px 0 0;
+      color: var(--muted);
+      line-height: 1.7;
+    }
+
+    .download .button {
+      background: var(--ink);
+      color: #fff;
+      border-color: var(--ink);
+      flex: 0 0 auto;
+    }
+
+    @media (max-width: 900px) {
+      .nav-links {
+        display: none;
+      }
+
+      .hero {
+        min-height: 82vh;
+        padding-top: 104px;
+        background-image:
+          linear-gradient(180deg, rgba(4, 7, 13, 0.38), rgba(4, 7, 13, 0.9) 72%),
+          url("assets/hero-generated.png");
+        background-position: 58% center;
+      }
+
+      .feature-grid,
+      .proof-layout,
+      .workflow,
+      .download {
+        grid-template-columns: 1fr;
+      }
+
+      .slide-caption {
+        min-height: auto;
+      }
+
+      .download {
+        display: grid;
+      }
+    }
+  </style>
+</head>
+<body>
+  <nav class="nav" aria-label="主导航">
+    <a class="brand" href="#top">
+      <img class="brand-mark" src="assets/brand-icon.png" alt="" aria-hidden="true">
+      <span>牛马 Agent</span>
+    </a>
+    <div class="nav-links">
+      <a href="#features">能力</a>
+      <a href="#privacy">隐私</a>
+      <a href="#workflow">流程</a>
+      <a href="#download">下载</a>
+    </div>
+  </nav>
+
+  <header class="hero" id="top">
+    <div class="hero-copy">
+      <p class="eyebrow">macOS 本地工作记忆助手</p>
+      <h1>牛马 Agent</h1>
+      <p class="hero-subtitle">白天低打扰记录语音、键盘片段、前台窗口、Quick Capture 和 Git 提交；下班前 3 分钟，自动整理成日报素材池、日报草稿、站会稿和待跟进事项。</p>
+      <div class="hero-actions">
+        <a class="button" href="../../dist/release/牛马 Agent-0.1.0.dmg">下载 DMG</a>
+        <a class="button secondary" href="#features">看看能做什么</a>
+      </div>
+    </div>
+  </header>
+
+  <section class="section" id="features">
+    <div class="section-header">
+      <p class="section-kicker">把碎片变成可汇报材料</p>
+      <h2>不用回忆今天干了啥，素材已经在本地等你。</h2>
+      <p class="lead">它不是聊天机器人，也不是打卡系统。它更像一个只在你允许时工作的本地助理，把容易丢掉的工作上下文安静收好。</p>
+    </div>
+    <div class="feature-grid">
+      <article class="feature">
+        <strong>本地语音转写</strong>
+        <p>打包版内置 whisper.cpp 和 base 模型，会议、口述思路、临时讨论可以离线转成文本切片。</p>
+      </article>
+      <article class="feature">
+        <strong>低打扰记录</strong>
+        <p>键盘片段、前台 App、窗口标题、Quick Capture 和 Git commit 汇入同一天的事件流。</p>
+      </article>
+      <article class="feature">
+        <strong>一键生成草稿</strong>
+        <p>素材池、日报、站会稿、技术版和给领导看的版一次生成，保留来源事件，方便回看。</p>
+      </article>
+      <article class="feature">
+        <strong>敏感信息先过滤</strong>
+        <p>黑名单 App、敏感词和本地脱敏会在进入模型前处理，私事不需要出现在日报里。</p>
+      </article>
+      <article class="feature">
+        <strong>拿来就用</strong>
+        <p>用户不需要安装 Python、Homebrew、whisper.cpp 或模型文件，拖进 Applications 就能启动。</p>
+      </article>
+      <article class="feature">
+        <strong>自己掌握发送边界</strong>
+        <p>只有点击生成日报时，脱敏后的文本才会发给你配置的模型 provider。</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section proof" id="privacy">
+    <div class="proof-layout">
+      <div class="carousel" aria-label="牛马 Agent 功能截图轮播">
+        <div class="carousel-frame">
+          <div class="carousel-track" data-carousel-track>
+            <figure class="carousel-slide">
+              <img src="assets/release-guide.png" alt="牛马 Agent 使用指引界面">
+              <figcaption class="slide-caption">
+                <strong>使用指引：5 步完成开工准备</strong>
+                <p>配置模型、打开权限、本地转写、白天记录和下班生成日报，都在第一屏讲清楚。</p>
+              </figcaption>
+            </figure>
+            <figure class="carousel-slide">
+              <img src="assets/release-timeline.png" alt="牛马 Agent 今日时间线界面">
+              <figcaption class="slide-caption">
+                <strong>今日时间线：收住碎片上下文</strong>
+                <p>Quick Capture、语音转写、键盘片段和前台窗口会按时间进入本地事件流。</p>
+              </figcaption>
+            </figure>
+            <figure class="carousel-slide">
+              <img src="assets/release-materials.png" alt="牛马 Agent 日报素材池界面">
+              <figcaption class="slide-caption">
+                <strong>日报素材池：自动归类可汇报内容</strong>
+                <p>完成事项、沟通对齐、问题排查、风险、明日计划和待跟进会被分门别类。</p>
+              </figcaption>
+            </figure>
+            <figure class="carousel-slide">
+              <img src="assets/release-reports.png" alt="牛马 Agent 日报与站会稿界面">
+              <figcaption class="slide-caption">
+                <strong>日报与站会稿：多版本直接可用</strong>
+                <p>简洁版、正常版、给领导看的版、技术细节版，以及站会稿和待跟进事项一并生成。</p>
+              </figcaption>
+            </figure>
+            <figure class="carousel-slide">
+              <img src="assets/release-settings.png" alt="牛马 Agent 模型与隐私设置界面">
+              <figcaption class="slide-caption">
+                <strong>模型与隐私：边界放在本地设置里</strong>
+                <p>Keychain、黑名单、敏感词、本地 whisper 路径和权限入口集中管理。</p>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+      <div>
+        <p class="section-kicker">本地优先</p>
+        <h2>记录在本机，生成由你触发。</h2>
+        <p class="lead">它适合每天要写日报、周报、站会同步，但又不想整天维护待办清单的人。默认边界很清楚：你开始，它才记录；你生成，它才调用模型。</p>
+        <div class="checks">
+          <div class="check"><span>✓</span><div>语音转写默认离线完成，录音不会因为转写上传。</div></div>
+          <div class="check"><span>✓</span><div>API Key 存入 macOS Keychain。</div></div>
+          <div class="check"><span>✓</span><div>本地 JSONL 事件流可打开、可删除、可导出 Markdown。</div></div>
+        </div>
+        <div class="carousel-controls" aria-label="切换功能截图">
+          <button class="carousel-button" type="button" data-carousel-prev aria-label="上一张">‹</button>
+          <div class="carousel-dots" data-carousel-dots></div>
+          <button class="carousel-button" type="button" data-carousel-next aria-label="下一张">›</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="workflow">
+    <div class="section-header">
+      <p class="section-kicker">一天的工作流</p>
+      <h2>早上打开，白天忘掉，晚上捞出来。</h2>
+    </div>
+    <div class="workflow">
+      <div class="step">
+        <b>1. 配好模型和权限</b>
+        <p>填写 provider、model、API Key，按需打开麦克风、输入监控和屏幕录制。</p>
+      </div>
+      <div class="step">
+        <b>2. 开始记录</b>
+        <p>只在你主动开启后记录，随时可以暂停，黑名单 App 不进入素材池。</p>
+      </div>
+      <div class="step">
+        <b>3. 补充关键片段</b>
+        <p>用 Quick Capture 收下聊天结论、临时想法、问题判断和交付节点。</p>
+      </div>
+      <div class="step">
+        <b>4. 生成日报</b>
+        <p>下班前生成多版本日报和站会稿，再按自己的语气微调。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section download" id="download">
+    <div>
+      <p class="section-kicker">Release 0.1.0</p>
+      <h2>打包版已经准备好。</h2>
+      <p>当前包为 Apple Silicon macOS 14+ 构建，内置离线转写依赖。正式公开分发前建议使用 Developer ID 签名并 notarize。</p>
+    </div>
+    <a class="button" href="../../dist/release/牛马 Agent-0.1.0.dmg">下载 DMG</a>
+  </section>
+  <script>
+    const track = document.querySelector("[data-carousel-track]");
+    const slides = Array.from(document.querySelectorAll(".carousel-slide"));
+    const dotsRoot = document.querySelector("[data-carousel-dots]");
+    const prevButton = document.querySelector("[data-carousel-prev]");
+    const nextButton = document.querySelector("[data-carousel-next]");
+    let activeSlide = 0;
+    let autoplayTimer;
+
+    const dots = slides.map((slide, index) => {
+      const dot = document.createElement("button");
+      const title = slide.querySelector("strong")?.textContent || `第 ${index + 1} 张`;
+      dot.type = "button";
+      dot.setAttribute("aria-label", title);
+      dot.addEventListener("click", () => showSlide(index, true));
+      dotsRoot.append(dot);
+      return dot;
+    });
+
+    function showSlide(index, userInitiated = false) {
+      activeSlide = (index + slides.length) % slides.length;
+      track.style.transform = `translateX(-${activeSlide * 100}%)`;
+      dots.forEach((dot, dotIndex) => {
+        dot.setAttribute("aria-current", String(dotIndex === activeSlide));
+      });
+      if (userInitiated) {
+        restartAutoplay();
+      }
+    }
+
+    function restartAutoplay() {
+      window.clearInterval(autoplayTimer);
+      autoplayTimer = window.setInterval(() => showSlide(activeSlide + 1), 5200);
+    }
+
+    prevButton.addEventListener("click", () => showSlide(activeSlide - 1, true));
+    nextButton.addEventListener("click", () => showSlide(activeSlide + 1, true));
+    showSlide(0);
+    restartAutoplay();
+  </script>
+</body>
+</html>
