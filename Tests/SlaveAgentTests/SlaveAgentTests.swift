@@ -193,6 +193,34 @@ struct SlaveAgentTests {
         #expect(KeyboardFallbackPolicy.shouldSuppressUnverifiedFallback(text: "zhong wen", keyCode: 6))
         #expect(!KeyboardFallbackPolicy.shouldSuppressUnverifiedFallback(text: "中文", keyCode: 6))
         #expect(!KeyboardFallbackPolicy.shouldSuppressUnverifiedFallback(text: "", keyCode: 51))
+        #expect(
+            KeyboardFallbackPolicy.shouldSuppressCompositionDiff(
+                inserted: "yi g",
+                keyCode: 5,
+                isLikelyCJKInputSource: true
+            )
+        )
+        #expect(
+            !KeyboardFallbackPolicy.shouldSuppressCompositionDiff(
+                inserted: "一个",
+                keyCode: 5,
+                isLikelyCJKInputSource: true
+            )
+        )
+        #expect(
+            KeyboardFallbackPolicy.committedTextFromCompositionDiff(
+                inserted: "j将 yi g一个",
+                keyCode: 5,
+                isLikelyCJKInputSource: true
+            ) == "将一个"
+        )
+        #expect(
+            KeyboardFallbackPolicy.committedTextFromCompositionDiff(
+                inserted: "API 接口",
+                keyCode: 5,
+                isLikelyCJKInputSource: true
+            ) == "API 接口"
+        )
     }
 
     @Test func digestNormalizationDropsUnknownSourceIDs() throws {

@@ -213,6 +213,10 @@ final class KeyboardMonitorService {
             return
         }
 
+        if snapshot.hasMarkedText {
+            return
+        }
+
         guard let previous = latestTextSnapshot else {
             latestTextSnapshot = snapshot
             return
@@ -226,7 +230,18 @@ final class KeyboardMonitorService {
         }
 
         if !diff.inserted.isEmpty {
-            appendCommittedText(diff.inserted, context: context)
+            guard let committedText = KeyboardFallbackPolicy.committedTextFromCompositionDiff(
+                inserted: diff.inserted,
+                keyCode: keyCode,
+                isLikelyCJKInputSource: KeyboardInputSource.isLikelyCJK()
+            ) else {
+                if lastSuppressedFallbackContextSignature != context.signature {
+                    lastSuppressedFallbackContextSignature = context.signature
+                    errorHandler?("正在等中文输入法提交文字，已跳过拼音片段。")
+                }
+                return
+            }
+            appendCommittedText(committedText, context: context)
         } else if diff.removedCount > 0 {
             buffer.removeLast(min(buffer.count, diff.removedCount))
         } else if fallbackText == "\n" {
@@ -252,6 +267,11 @@ final class KeyboardMonitorService {
 
         let appName = app.localizedName ?? "未知应用"
         let bundleID = app.bundleIdentifier ?? ""
+        if let ownBundleID = Bundle.main.bundleIdentifier,
+           !ownBundleID.isEmpty,
+           ownBundleID == bundleID {
+            return nil
+        }
         guard !PrivacyFilter.isBlacklisted(
             bundleID: bundleID,
             appName: appName,
@@ -355,6 +375,7 @@ private struct FocusedTextSnapshot {
     let processID: pid_t
     let signature: String
     let text: String
+    let hasMarkedText: Bool
 
     static func capture() -> FocusedTextSnapshot? {
         guard AXIsProcessTrusted() else {
@@ -413,7 +434,12 @@ private struct FocusedTextSnapshot {
             frame
         ].joined(separator: "|")
 
-        return FocusedTextSnapshot(processID: pid, signature: signature, text: text)
+        return FocusedTextSnapshot(
+            processID: pid,
+            signature: signature,
+            text: text,
+            hasMarkedText: markedTextRangeLength(from: element) > 0
+        )
     }
 
     private static func candidateElements(around focusedElement: AXUIElement) -> [AXUIElement] {
@@ -529,6 +555,19 @@ private struct FocusedTextSnapshot {
         return "\(Int(point.x)),\(Int(point.y)),\(Int(size.width)),\(Int(size.height))"
     }
 
+    private static func markedTextRangeLength(from element: AXUIElement) -> Int {
+        guard let value = copyAttribute("AXMarkedTextRange" as CFString, from: element),
+              CFGetTypeID(value) == AXValueGetTypeID() else {
+            return 0
+        }
+
+        var range = CFRange()
+        guard AXValueGetValue(value as! AXValue, .cfRange, &range) else {
+            return 0
+        }
+        return range.length
+    }
+
     private static func isProtected(_ element: AXUIElement) -> Bool {
         if let protected = copyAttribute("AXProtectedContent" as CFString, from: element) as? Bool,
            protected {
@@ -596,6 +635,33 @@ struct TextDiff {
 }
 
 enum KeyboardFallbackPolicy {
+    static func committedTextFromCompositionDiff(
+        inserted: String,
+        keyCode: Int64,
+        isLikelyCJKInputSource: Bool
+    ) -> String? {
+        guard isLikelyCJKInputSource,
+              keyCode != 51,
+              !inserted.isEmpty else {
+            return inserted
+        }
+
+        if isPrintableASCII(inserted) {
+            return nil
+        }
+
+        let cleaned = removingLikelyLowercaseComposition(from: inserted)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    static func shouldSuppressCompositionDiff(inserted: String, keyCode: Int64, isLikelyCJKInputSource: Bool) -> Bool {
+        committedTextFromCompositionDiff(
+            inserted: inserted,
+            keyCode: keyCode,
+            isLikelyCJKInputSource: isLikelyCJKInputSource
+        ) == nil
+    }
+
     static func shouldSuppressUnverifiedFallback(text: String, keyCode: Int64) -> Bool {
         guard keyCode != 51,
               !text.isEmpty else {
@@ -618,6 +684,38 @@ enum KeyboardFallbackPolicy {
     private static func isPrintableASCII(_ text: String) -> Bool {
         text.unicodeScalars.allSatisfy { scalar in
             scalar.value >= 32 && scalar.value <= 126
+        }
+    }
+
+    private static func removingLikelyLowercaseComposition(from text: String) -> String {
+        var result = ""
+        var asciiRun = ""
+
+        func flushRun() {
+            guard !asciiRun.isEmpty else {
+                return
+            }
+            if !containsLowercaseLetter(asciiRun) {
+                result += asciiRun
+            }
+            asciiRun = ""
+        }
+
+        for scalar in text.unicodeScalars {
+            if scalar.value >= 32 && scalar.value <= 126 {
+                asciiRun.unicodeScalars.append(scalar)
+            } else {
+                flushRun()
+                result.unicodeScalars.append(scalar)
+            }
+        }
+        flushRun()
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func containsLowercaseLetter(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            scalar.value >= 97 && scalar.value <= 122
         }
     }
 }
