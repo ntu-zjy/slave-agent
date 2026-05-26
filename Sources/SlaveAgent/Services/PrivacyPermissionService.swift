@@ -86,11 +86,7 @@ enum PrivacyPermissionService {
 
     static func inputMonitoringStatus() -> PrivacyPermissionStatus {
         let explicitStatus = explicitInputMonitoringStatus()
-        if explicitStatus.isAuthorized {
-            return .authorized
-        }
-
-        if explicitStatus == .unknown, canCreateKeyboardEventTap() {
+        if explicitStatus.isAuthorized || canCreateKeyboardEventTap() {
             return .authorized
         }
 
