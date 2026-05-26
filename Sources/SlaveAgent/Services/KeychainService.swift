@@ -10,8 +10,8 @@ enum KeychainService {
     }
 
     static func loadAPIKey() -> String {
-        for baseQuery in readableServices.flatMap({ lookupQueries(service: $0) }) {
-            var query = baseQuery
+        for service in readableServices {
+            var query = keychainQuery(service: service)
             query[kSecReturnData as String] = true
             query[kSecMatchLimit as String] = kSecMatchLimitOne
 
@@ -22,19 +22,25 @@ enum KeychainService {
             }
         }
 
-        return ""
+        return LocalSecretStore.loadAPIKey()
     }
 
     static func saveAPIKey(_ value: String) throws {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             deleteAllMatches()
+            try? LocalSecretStore.deleteAPIKey()
             return
         }
 
         let data = Data(value.utf8)
 
-        try updateExistingAPIKey(data) ?? addAPIKey(data)
+        do {
+            try updateExistingAPIKey(data) ?? addAPIKey(data)
+            try? LocalSecretStore.deleteAPIKey()
+        } catch {
+            try LocalSecretStore.saveAPIKey(trimmed)
+        }
     }
 
     private static func updateExistingAPIKey(_ data: Data) throws -> Void? {
@@ -42,85 +48,50 @@ enum KeychainService {
             kSecValueData as String: data
         ]
 
-        for query in lookupQueries(service: primaryService) {
-            let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-            if status == errSecSuccess {
-                return ()
-            }
-            if status != errSecItemNotFound {
-                throw saveError(status)
-            }
+        let status = SecItemUpdate(keychainQuery(service: primaryService) as CFDictionary, update as CFDictionary)
+        if status == errSecSuccess {
+            return ()
+        }
+        if status != errSecItemNotFound {
+            throw saveError(status)
         }
 
         return nil
     }
 
-    private static func baseQuery(service: String, dataProtection: Bool = false) -> [String: Any] {
-        var query: [String: Any] = [
+    private static func keychainQuery(service: String) -> [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        if dataProtection {
-            query[kSecUseDataProtectionKeychain as String] = true
-        }
-        return query
-    }
-
-    private static func lookupQueries(service: String) -> [[String: Any]] {
-        [
-            synchronizedLookupQuery(service: service, dataProtection: false),
-            baseQuery(service: service, dataProtection: false),
-            synchronizedLookupQuery(service: service, dataProtection: true),
-            baseQuery(service: service, dataProtection: true)
-        ]
-    }
-
-    private static func synchronizedLookupQuery(service: String, dataProtection: Bool) -> [String: Any] {
-        var query = baseQuery(service: service, dataProtection: dataProtection)
-        query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
-        return query
-    }
-
-    private static func createQueries(data: Data) -> [[String: Any]] {
-        [
-            createQuery(data: data, dataProtection: false),
-            createQuery(data: data, dataProtection: true)
-        ]
-    }
-
-    private static func createQuery(data: Data, dataProtection: Bool) -> [String: Any] {
-        var query = baseQuery(service: primaryService, dataProtection: dataProtection)
-        query[kSecValueData as String] = data
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        return query
     }
 
     private static func addAPIKey(_ data: Data) throws {
-        var lastStatus: OSStatus = errSecSuccess
-        for create in createQueries(data: data) {
-            let status = SecItemAdd(create as CFDictionary, nil)
-            if status == errSecSuccess {
-                return
-            }
+        var create = keychainQuery(service: primaryService)
+        create[kSecValueData as String] = data
+        create[kSecAttrLabel as String] = "牛马 Agent 账号密钥"
 
-            lastStatus = status
-            if status == errSecDuplicateItem {
-                deleteAllMatches()
-                let retryStatus = SecItemAdd(create as CFDictionary, nil)
-                if retryStatus == errSecSuccess {
-                    return
-                }
-                lastStatus = retryStatus
-            }
+        let status = SecItemAdd(create as CFDictionary, nil)
+        if status == errSecSuccess {
+            return
         }
 
-        throw saveError(lastStatus)
+        if status == errSecDuplicateItem {
+            SecItemDelete(keychainQuery(service: primaryService) as CFDictionary)
+            let retryStatus = SecItemAdd(create as CFDictionary, nil)
+            if retryStatus == errSecSuccess {
+                return
+            }
+            throw saveError(retryStatus)
+        }
+
+        throw saveError(status)
     }
 
     private static func deleteAllMatches() {
-        for query in readableServices.flatMap({ lookupQueries(service: $0) }) {
-            var deleteQuery = query
+        for service in readableServices {
+            var deleteQuery = keychainQuery(service: service)
             deleteQuery[kSecMatchLimit as String] = kSecMatchLimitAll
             SecItemDelete(deleteQuery as CFDictionary)
         }
@@ -131,8 +102,48 @@ enum KeychainService {
             domain: NSOSStatusErrorDomain,
             code: Int(status),
             userInfo: [
-                NSLocalizedDescriptionKey: "账号密钥没有保存成功。请重新打开 App 后再试一次。（\(status)）"
+                NSLocalizedDescriptionKey: "账号密钥没有保存成功。请切换到默认额度，或重新打开 App 后再试一次。"
             ]
         )
+    }
+}
+
+private enum LocalSecretStore {
+    private static var directory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SlaveAgent", isDirectory: true)
+            .appendingPathComponent("secrets", isDirectory: true)
+    }
+
+    private static var apiKeyURL: URL {
+        directory.appendingPathComponent("api-key", isDirectory: false)
+    }
+
+    static func loadAPIKey() -> String {
+        guard let data = try? Data(contentsOf: apiKeyURL) else {
+            return ""
+        }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    static func saveAPIKey(_ value: String) throws {
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: NSNumber(value: 0o700)]
+        )
+        let data = Data(value.utf8)
+        try data.write(to: apiKeyURL, options: .atomic)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: NSNumber(value: 0o600)],
+            ofItemAtPath: apiKeyURL.path
+        )
+    }
+
+    static func deleteAPIKey() throws {
+        guard FileManager.default.fileExists(atPath: apiKeyURL.path) else {
+            return
+        }
+        try FileManager.default.removeItem(at: apiKeyURL)
     }
 }
