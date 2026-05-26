@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon
 import CoreGraphics
 import Foundation
 
@@ -11,6 +12,7 @@ final class KeyboardMonitorService {
     private var buffer = ""
     private var latestContext: KeyboardContext?
     private var latestTextSnapshot: FocusedTextSnapshot?
+    private var lastSuppressedFallbackContextSignature: String?
 
     private var settingsProvider: (() -> AppSettings)?
     private var eventHandler: ((WorkEvent) -> Void)?
@@ -91,6 +93,7 @@ final class KeyboardMonitorService {
         errorHandler = nil
         latestContext = nil
         latestTextSnapshot = nil
+        lastSuppressedFallbackContextSignature = nil
         buffer = ""
     }
 
@@ -156,6 +159,18 @@ final class KeyboardMonitorService {
     }
 
     private func appendFallbackText(_ text: String, keyCode: Int64, context: KeyboardContext) {
+        if KeyboardFallbackPolicy.shouldSuppressRawFallback(
+            text: text,
+            keyCode: keyCode,
+            isLikelyCJKInputSource: KeyboardInputSource.isLikelyCJK()
+        ) {
+            if lastSuppressedFallbackContextSignature != context.signature {
+                lastSuppressedFallbackContextSignature = context.signature
+                errorHandler?("正在使用中文输入法；当前 App 没有暴露提交后的文本，已跳过原始拼音。")
+            }
+            return
+        }
+
         if keyCode == 51 {
             if !buffer.isEmpty {
                 buffer.removeLast()
@@ -191,14 +206,17 @@ final class KeyboardMonitorService {
             return
         }
 
-        guard let previous = latestTextSnapshot,
-              previous.signature == snapshot.signature else {
+        guard let previous = latestTextSnapshot else {
             latestTextSnapshot = snapshot
             return
         }
 
         let diff = TextDiff.between(previous.text, snapshot.text)
         latestTextSnapshot = snapshot
+
+        guard previous.isCompatible(with: snapshot, diff: diff) else {
+            return
+        }
 
         if !diff.inserted.isEmpty {
             appendCommittedText(diff.inserted, context: context)
@@ -327,6 +345,7 @@ private struct KeyboardContext {
 }
 
 private struct FocusedTextSnapshot {
+    let processID: pid_t
     let signature: String
     let text: String
 
@@ -346,24 +365,109 @@ private struct FocusedTextSnapshot {
             return nil
         }
 
-        let element = focusedRef as! AXUIElement
-        guard !isProtected(element),
-              let text = textValue(from: element) else {
-            return nil
+        let focusedElement = focusedRef as! AXUIElement
+        for element in candidateElements(around: focusedElement) {
+            guard !isProtected(element),
+                  let text = textValue(from: element) else {
+                continue
+            }
+            return snapshot(from: element, text: text)
         }
+        return nil
+    }
 
+    func isCompatible(with snapshot: FocusedTextSnapshot, diff: TextDiff) -> Bool {
+        guard processID == snapshot.processID else {
+            return false
+        }
+        if signature == snapshot.signature {
+            return true
+        }
+        return diff.looksLikeSingleEdit
+    }
+
+    private static func snapshot(from element: AXUIElement, text: String) -> FocusedTextSnapshot {
         var pid: pid_t = 0
         AXUIElementGetPid(element, &pid)
+
         let role = stringAttribute(kAXRoleAttribute as CFString, from: element) ?? ""
         let subrole = stringAttribute(kAXSubroleAttribute as CFString, from: element) ?? ""
+        let identifier = stringAttribute(kAXIdentifierAttribute as CFString, from: element) ?? ""
+        let title = stringAttribute(kAXTitleAttribute as CFString, from: element) ?? ""
+        let description = stringAttribute(kAXDescriptionAttribute as CFString, from: element) ?? ""
+        let frame = frameSignature(from: element)
         let signature = [
             String(pid),
             role,
             subrole,
-            String(describing: Unmanaged.passUnretained(element).toOpaque())
+            identifier,
+            title,
+            description,
+            frame
         ].joined(separator: "|")
 
-        return FocusedTextSnapshot(signature: signature, text: text)
+        return FocusedTextSnapshot(processID: pid, signature: signature, text: text)
+    }
+
+    private static func candidateElements(around focusedElement: AXUIElement) -> [AXUIElement] {
+        var result: [AXUIElement] = []
+        var seen = Set<String>()
+
+        func append(_ element: AXUIElement) {
+            let key = String(describing: Unmanaged.passUnretained(element).toOpaque())
+            guard !seen.contains(key) else {
+                return
+            }
+            seen.insert(key)
+            result.append(element)
+        }
+
+        append(focusedElement)
+        descendants(of: focusedElement, maxDepth: 4, limit: 80).forEach(append)
+
+        var parent = parent(of: focusedElement)
+        var levels = 0
+        while let current = parent, levels < 4 {
+            append(current)
+            descendants(of: current, maxDepth: 2, limit: 80).forEach(append)
+            parent = Self.parent(of: current)
+            levels += 1
+        }
+
+        return result
+    }
+
+    private static func descendants(of element: AXUIElement, maxDepth: Int, limit: Int) -> [AXUIElement] {
+        guard maxDepth > 0, limit > 0 else {
+            return []
+        }
+
+        let directChildren = children(of: element)
+        var result: [AXUIElement] = []
+        for child in directChildren {
+            guard result.count < limit else {
+                break
+            }
+            result.append(child)
+            let remaining = limit - result.count
+            result.append(contentsOf: descendants(of: child, maxDepth: maxDepth - 1, limit: remaining))
+        }
+        return result
+    }
+
+    private static func children(of element: AXUIElement) -> [AXUIElement] {
+        guard let value = copyAttribute(kAXChildrenAttribute as CFString, from: element) else {
+            return []
+        }
+        return value as? [AXUIElement] ?? []
+    }
+
+    private static func parent(of element: AXUIElement) -> AXUIElement? {
+        guard let value = copyAttribute(kAXParentAttribute as CFString, from: element),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return (value as! AXUIElement)
     }
 
     private static func textValue(from element: AXUIElement) -> String? {
@@ -398,6 +502,26 @@ private struct FocusedTextSnapshot {
         return textRef as? String
     }
 
+    private static func frameSignature(from element: AXUIElement) -> String {
+        guard let positionValue = copyAttribute(kAXPositionAttribute as CFString, from: element),
+              let sizeValue = copyAttribute(kAXSizeAttribute as CFString, from: element) else {
+            return ""
+        }
+        guard CFGetTypeID(positionValue) == AXValueGetTypeID(),
+              CFGetTypeID(sizeValue) == AXValueGetTypeID() else {
+            return ""
+        }
+
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(positionValue as! AXValue, .cgPoint, &point),
+              AXValueGetValue(sizeValue as! AXValue, .cgSize, &size) else {
+            return ""
+        }
+
+        return "\(Int(point.x)),\(Int(point.y)),\(Int(size.width)),\(Int(size.height))"
+    }
+
     private static func isProtected(_ element: AXUIElement) -> Bool {
         if let protected = copyAttribute("AXProtectedContent" as CFString, from: element) as? Bool,
            protected {
@@ -424,9 +548,13 @@ private struct FocusedTextSnapshot {
     }
 }
 
-private struct TextDiff {
+struct TextDiff {
     let inserted: String
     let removedCount: Int
+
+    var looksLikeSingleEdit: Bool {
+        inserted.count <= 500 && removedCount <= 500
+    }
 
     static func between(_ oldText: String, _ newText: String) -> TextDiff {
         guard oldText != newText else {
@@ -457,6 +585,67 @@ private struct TextDiff {
         let removedCount = max(0, oldCharacters.count - prefix - suffix)
 
         return TextDiff(inserted: inserted, removedCount: removedCount)
+    }
+}
+
+enum KeyboardFallbackPolicy {
+    static func shouldSuppressRawFallback(text: String, keyCode: Int64, isLikelyCJKInputSource: Bool) -> Bool {
+        guard isLikelyCJKInputSource,
+              !text.isEmpty,
+              keyCode != 51 else {
+            return false
+        }
+
+        return text.unicodeScalars.allSatisfy { scalar in
+            scalar.value >= 32 && scalar.value <= 126
+        }
+    }
+}
+
+private enum KeyboardInputSource {
+    static func isLikelyCJK() -> Bool {
+        guard let inputSource = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else {
+            return false
+        }
+
+        let languages = stringArrayProperty(kTISPropertyInputSourceLanguages, from: inputSource)
+        if languages.contains(where: isCJKLanguageIdentifier) {
+            return true
+        }
+
+        let sourceID = stringProperty(kTISPropertyInputSourceID, from: inputSource) ?? ""
+        let bundleID = stringProperty(kTISPropertyBundleID, from: inputSource) ?? ""
+        return [sourceID, bundleID].contains { value in
+            let lowercased = value.lowercased()
+            return lowercased.contains("chinese")
+                || lowercased.contains("pinyin")
+                || lowercased.contains("scim")
+                || lowercased.contains("itabc")
+                || lowercased.contains("zh")
+                || lowercased.contains("japanese")
+                || lowercased.contains("korean")
+        }
+    }
+
+    private static func isCJKLanguageIdentifier(_ language: String) -> Bool {
+        let lowercased = language.lowercased()
+        return lowercased.hasPrefix("zh")
+            || lowercased.hasPrefix("ja")
+            || lowercased.hasPrefix("ko")
+    }
+
+    private static func stringProperty(_ property: CFString, from inputSource: TISInputSource) -> String? {
+        guard let raw = TISGetInputSourceProperty(inputSource, property) else {
+            return nil
+        }
+        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+    }
+
+    private static func stringArrayProperty(_ property: CFString, from inputSource: TISInputSource) -> [String] {
+        guard let raw = TISGetInputSourceProperty(inputSource, property) else {
+            return []
+        }
+        return Unmanaged<CFArray>.fromOpaque(raw).takeUnretainedValue() as? [String] ?? []
     }
 }
 

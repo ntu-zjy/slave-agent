@@ -161,6 +161,37 @@ struct SlaveAgentTests {
         #expect(decoded.text == event.text)
     }
 
+    @Test func keyboardTextDiffAllowsSmallCommittedChineseInsertions() {
+        let diff = TextDiff.between("今天完成", "今天完成权限修复")
+        #expect(diff.inserted == "权限修复")
+        #expect(diff.removedCount == 0)
+        #expect(diff.looksLikeSingleEdit)
+    }
+
+    @Test func keyboardFallbackSuppressesRawPinyinForChineseInputSource() {
+        #expect(
+            KeyboardFallbackPolicy.shouldSuppressRawFallback(
+                text: "zhong wen api key",
+                keyCode: 6,
+                isLikelyCJKInputSource: true
+            )
+        )
+        #expect(
+            !KeyboardFallbackPolicy.shouldSuppressRawFallback(
+                text: "中文",
+                keyCode: 6,
+                isLikelyCJKInputSource: true
+            )
+        )
+        #expect(
+            !KeyboardFallbackPolicy.shouldSuppressRawFallback(
+                text: "zhong wen",
+                keyCode: 6,
+                isLikelyCJKInputSource: false
+            )
+        )
+    }
+
     @Test func digestNormalizationDropsUnknownSourceIDs() throws {
         let eventID = UUID()
         let unknownID = UUID()

@@ -9,7 +9,8 @@ VERSION="${VERSION:-0.1.0}"
 MIN_SYSTEM_VERSION="14.0"
 INCLUDE_WHISPER="${INCLUDE_WHISPER:-1}"
 WHISPER_MODEL="${WHISPER_MODEL:-small}"
-SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+SIGN_IDENTITY="${SIGN_IDENTITY:-auto}"
+LOCAL_SIGNING_IDENTITY="${LOCAL_SIGNING_IDENTITY:-Niuma Agent Local Code Signing}"
 MANAGED_AI_BASE_URL="${NIUMA_MANAGED_AI_BASE_URL:-${MANAGED_AI_BASE_URL:-}}"
 KEEP_LOOSE_APP="${KEEP_LOOSE_APP:-0}"
 
@@ -28,8 +29,74 @@ DMG_ROOT="$RELEASE_DIR/dmg-root"
 DMG_PATH="$RELEASE_DIR/$DISPLAY_NAME-$VERSION.dmg"
 ZIP_PATH="$RELEASE_DIR/$DISPLAY_NAME-$VERSION.zip"
 ASSET_CACHE="$ROOT_DIR/.build/release-assets"
+LOCAL_SIGNING_KEYCHAIN="${LOCAL_SIGNING_KEYCHAIN:-$HOME/Library/Application Support/NiumaAgent/signing/niuma-agent.keychain-db}"
+SIGNING_CACHE="$(dirname "$LOCAL_SIGNING_KEYCHAIN")"
+LOCAL_SIGNING_P12_PASSWORD="niuma-local-signing"
+
+ORIGINAL_KEYCHAINS=()
+KEYCHAIN_SEARCH_LIST_CHANGED=0
 
 cd "$ROOT_DIR"
+
+capture_keychain_search_list() {
+  ORIGINAL_KEYCHAINS=()
+  while IFS= read -r keychain; do
+    keychain="${keychain#"${keychain%%[![:space:]]*}"}"
+    keychain="${keychain%\"}"
+    keychain="${keychain#\"}"
+    [[ -n "$keychain" ]] && ORIGINAL_KEYCHAINS+=("$keychain")
+  done < <(security list-keychains -d user 2>/dev/null || true)
+}
+
+restore_keychain_search_list() {
+  [[ "$KEYCHAIN_SEARCH_LIST_CHANGED" == "1" ]] || return 0
+  if [[ "${#ORIGINAL_KEYCHAINS[@]}" -gt 0 ]]; then
+    security list-keychains -d user -s "${ORIGINAL_KEYCHAINS[@]}" >/dev/null 2>&1 || true
+  fi
+}
+
+ensure_local_signing_identity() {
+  [[ "$SIGN_IDENTITY" == "auto" ]] || return 0
+
+  mkdir -p "$SIGNING_CACHE"
+  if ! security find-identity -p codesigning -v "$LOCAL_SIGNING_KEYCHAIN" 2>/dev/null | grep -F "\"$LOCAL_SIGNING_IDENTITY\"" >/dev/null; then
+    rm -f "$LOCAL_SIGNING_KEYCHAIN" "$SIGNING_CACHE/niuma-agent.key" "$SIGNING_CACHE/niuma-agent.crt" "$SIGNING_CACHE/niuma-agent.p12"
+    security delete-keychain "$LOCAL_SIGNING_KEYCHAIN" >/dev/null 2>&1 || true
+    openssl req -new -newkey rsa:2048 -nodes -x509 -days 3650 \
+      -subj "/CN=$LOCAL_SIGNING_IDENTITY/" \
+      -keyout "$SIGNING_CACHE/niuma-agent.key" \
+      -out "$SIGNING_CACHE/niuma-agent.crt" \
+      -addext "extendedKeyUsage=codeSigning" \
+      -addext "keyUsage=digitalSignature" >/dev/null 2>&1
+    openssl pkcs12 -legacy -export \
+      -out "$SIGNING_CACHE/niuma-agent.p12" \
+      -inkey "$SIGNING_CACHE/niuma-agent.key" \
+      -in "$SIGNING_CACHE/niuma-agent.crt" \
+      -passout "pass:$LOCAL_SIGNING_P12_PASSWORD" >/dev/null 2>&1
+    security create-keychain -p "" "$LOCAL_SIGNING_KEYCHAIN" >/dev/null
+    security unlock-keychain -p "" "$LOCAL_SIGNING_KEYCHAIN" >/dev/null
+    security import "$SIGNING_CACHE/niuma-agent.p12" \
+      -k "$LOCAL_SIGNING_KEYCHAIN" \
+      -P "$LOCAL_SIGNING_P12_PASSWORD" \
+      -T /usr/bin/codesign >/dev/null
+    security add-trusted-cert -r trustRoot -p codeSign \
+      -k "$LOCAL_SIGNING_KEYCHAIN" \
+      "$SIGNING_CACHE/niuma-agent.crt" >/dev/null
+    security set-key-partition-list -S apple-tool:,apple:,codesign: \
+      -s -k "" "$LOCAL_SIGNING_KEYCHAIN" >/dev/null
+    rm -f "$SIGNING_CACHE/niuma-agent.key" "$SIGNING_CACHE/niuma-agent.crt" "$SIGNING_CACHE/niuma-agent.p12"
+  fi
+
+  capture_keychain_search_list
+  security unlock-keychain -p "" "$LOCAL_SIGNING_KEYCHAIN" >/dev/null
+  security list-keychains -d user -s "$LOCAL_SIGNING_KEYCHAIN" "${ORIGINAL_KEYCHAINS[@]}" >/dev/null
+  KEYCHAIN_SEARCH_LIST_CHANGED=1
+  SIGN_IDENTITY="$LOCAL_SIGNING_IDENTITY"
+}
+
+trap restore_keychain_search_list EXIT
+
+ensure_local_signing_identity
 
 swift build -c release
 BUILD_BINARY="$(swift build -c release --show-bin-path)/$PRODUCT_NAME"
