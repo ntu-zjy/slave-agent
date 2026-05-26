@@ -1,4 +1,5 @@
 import AVFoundation
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import IOKit.hidsystem
@@ -33,11 +34,13 @@ enum PrivacyPermissionStatus: Equatable {
 struct PrivacyPermissionSnapshot: Equatable {
     var microphone: PrivacyPermissionStatus
     var inputMonitoring: PrivacyPermissionStatus
+    var accessibility: PrivacyPermissionStatus
     var screenRecording: PrivacyPermissionStatus
 
     static let unknown = PrivacyPermissionSnapshot(
         microphone: .unknown,
         inputMonitoring: .unknown,
+        accessibility: .unknown,
         screenRecording: .unknown
     )
 }
@@ -47,6 +50,7 @@ enum PrivacyPermissionService {
         PrivacyPermissionSnapshot(
             microphone: microphoneStatus(),
             inputMonitoring: inputMonitoringStatus(),
+            accessibility: accessibilityStatus(),
             screenRecording: screenRecordingStatus()
         )
     }
@@ -107,6 +111,21 @@ enum PrivacyPermissionService {
         }
 
         return inputMonitoringStatus()
+    }
+
+    static func accessibilityStatus() -> PrivacyPermissionStatus {
+        AXIsProcessTrusted() ? .authorized : .denied
+    }
+
+    static func requestAccessibilityAccess() -> PrivacyPermissionStatus {
+        if AXIsProcessTrusted() {
+            return .authorized
+        }
+
+        let options = [
+            kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true
+        ] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options) ? .authorized : accessibilityStatus()
     }
 
     private static func explicitInputMonitoringStatus() -> PrivacyPermissionStatus {

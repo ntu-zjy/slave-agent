@@ -325,6 +325,12 @@ private final class LocalWhisperTranscriber {
         if language != "auto" {
             arguments += ["-l", language]
         }
+        if language == "zh" {
+            arguments += [
+                "--prompt",
+                "以下是普通话工作场景中的自然口述，可能包含 macOS、Codex、OpenRouter、API Key、GitHub、release、打包、权限、输入监控、语音转写等产品研发词汇。请输出简体中文。"
+            ]
+        }
 
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -407,7 +413,7 @@ private final class LocalWhisperTranscriber {
             return URL(fileURLWithPath: path)
         }
 
-        for bundledName in ["ggml-base.bin", "ggml-small.bin", "ggml-tiny.bin"] {
+        for bundledName in ["ggml-small.bin", "ggml-base.bin", "ggml-tiny.bin"] {
             if let bundled = Bundle.main.resourceURL?
                 .appendingPathComponent("whisper", isDirectory: true)
                 .appendingPathComponent("models", isDirectory: true)
@@ -417,16 +423,18 @@ private final class LocalWhisperTranscriber {
             }
         }
 
-        let appSupportModel = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-            .first?
-            .appendingPathComponent("SlaveAgent", isDirectory: true)
-            .appendingPathComponent("models", isDirectory: true)
-            .appendingPathComponent("ggml-base.bin")
-        if let appSupportModel, FileManager.default.fileExists(atPath: appSupportModel.path) {
-            return appSupportModel
+        for modelName in ["ggml-small.bin", "ggml-base.bin"] {
+            let appSupportModel = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+                .first?
+                .appendingPathComponent("SlaveAgent", isDirectory: true)
+                .appendingPathComponent("models", isDirectory: true)
+                .appendingPathComponent(modelName)
+            if let appSupportModel, FileManager.default.fileExists(atPath: appSupportModel.path) {
+                return appSupportModel
+            }
         }
 
-        throw AudioTranscriptionError.whisperModelMissing(path.isEmpty ? "App 内置模型或 ~/Library/Application Support/SlaveAgent/models/ggml-base.bin" : path)
+        throw AudioTranscriptionError.whisperModelMissing(path.isEmpty ? "App 内置模型或 ~/Library/Application Support/SlaveAgent/models/ggml-small.bin" : path)
     }
 
     private func whisperLanguage(from locale: String) -> String {

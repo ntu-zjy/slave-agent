@@ -106,7 +106,7 @@ struct SettingsView: View {
             }
 
             Section("权限") {
-                Text("输入监控需要在系统设置里手动打开开关；打开后请重新打开 App，让系统重新加载授权。")
+                Text("中文输入需要输入监控和辅助功能权限：前者感知输入动作，后者读取输入法提交后的文字。打开后请重新打开 App。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -133,6 +133,19 @@ struct SettingsView: View {
                     },
                     settingsAction: {
                         appModel.openPrivacySettings(.inputMonitoring)
+                    }
+                )
+
+                PermissionStatusRow(
+                    title: "辅助功能",
+                    systemImage: "text.cursor",
+                    status: appModel.privacyPermissions.accessibility,
+                    requestTitle: "请求权限",
+                    requestAction: {
+                        appModel.requestPrivacyPermission(.accessibility)
+                    },
+                    settingsAction: {
+                        appModel.openPrivacySettings(.accessibility)
                     }
                 )
 

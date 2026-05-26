@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MODEL_NAME="${1:-base}"
+MODEL_NAME="${1:-small}"
 ROOT_DIR="${SLAVE_AGENT_HOME:-$HOME/Library/Application Support/SlaveAgent}"
 MODEL_DIR="$ROOT_DIR/models"
 MODEL_PATH="$MODEL_DIR/ggml-$MODEL_NAME.bin"

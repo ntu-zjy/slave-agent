@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -6,8 +7,10 @@ final class KeyboardMonitorService {
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var flushTimer: Timer?
+    private var pendingTextSample: DispatchWorkItem?
     private var buffer = ""
     private var latestContext: KeyboardContext?
+    private var latestTextSnapshot: FocusedTextSnapshot?
 
     private var settingsProvider: (() -> AppSettings)?
     private var eventHandler: ((WorkEvent) -> Void)?
@@ -36,7 +39,7 @@ final class KeyboardMonitorService {
         self.errorHandler = errorHandler
 
         guard requestKeyboardAccessIfNeeded() else {
-            errorHandler("键盘检测需要开启输入监控权限。")
+            errorHandler("键盘记录需要开启输入监控和辅助功能权限。")
             return false
         }
 
@@ -49,7 +52,7 @@ final class KeyboardMonitorService {
             callback: KeyboardMonitorService.eventCallback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
-            errorHandler("键盘检测启动失败，请确认输入监控权限已开启。")
+            errorHandler("键盘记录启动失败，请确认输入监控和辅助功能权限已开启。")
             return false
         }
 
@@ -63,6 +66,8 @@ final class KeyboardMonitorService {
     }
 
     func stop() {
+        pendingTextSample?.cancel()
+        pendingTextSample = nil
         flush()
         flushTimer?.invalidate()
         flushTimer = nil
@@ -81,6 +86,7 @@ final class KeyboardMonitorService {
         eventHandler = nil
         errorHandler = nil
         latestContext = nil
+        latestTextSnapshot = nil
         buffer = ""
     }
 
@@ -125,28 +131,89 @@ final class KeyboardMonitorService {
 
         if let latestContext, latestContext.signature != context.signature {
             flush()
+            latestTextSnapshot = nil
         }
         latestContext = context
 
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        let text = event.keyboardText()
+
+        guard PrivacyPermissionService.accessibilityStatus().isAuthorized else {
+            appendFallbackText(text, keyCode: keyCode, context: context)
+            return Unmanaged.passUnretained(event)
+        }
+
+        if latestTextSnapshot == nil {
+            latestTextSnapshot = FocusedTextSnapshot.capture()
+        }
+        scheduleCommittedTextSample(context: context, fallbackText: text, keyCode: keyCode)
+
+        return Unmanaged.passUnretained(event)
+    }
+
+    private func appendFallbackText(_ text: String, keyCode: Int64, context: KeyboardContext) {
         if keyCode == 51 {
             if !buffer.isEmpty {
                 buffer.removeLast()
             }
-            return Unmanaged.passUnretained(event)
+            return
         }
 
-        let text = event.keyboardText()
         guard !text.isEmpty else {
-            return Unmanaged.passUnretained(event)
+            return
         }
 
+        appendCommittedText(text, context: context)
+    }
+
+    private func scheduleCommittedTextSample(context: KeyboardContext, fallbackText: String, keyCode: Int64) {
+        pendingTextSample?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.captureCommittedTextChange(context: context, fallbackText: fallbackText, keyCode: keyCode)
+        }
+        pendingTextSample = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: workItem)
+    }
+
+    private func captureCommittedTextChange(context: KeyboardContext, fallbackText: String, keyCode: Int64) {
+        guard latestContext?.signature == context.signature else {
+            latestTextSnapshot = FocusedTextSnapshot.capture()
+            return
+        }
+
+        guard let snapshot = FocusedTextSnapshot.capture() else {
+            latestTextSnapshot = nil
+            appendFallbackText(fallbackText, keyCode: keyCode, context: context)
+            return
+        }
+
+        guard let previous = latestTextSnapshot,
+              previous.signature == snapshot.signature else {
+            latestTextSnapshot = snapshot
+            return
+        }
+
+        let diff = TextDiff.between(previous.text, snapshot.text)
+        latestTextSnapshot = snapshot
+
+        if !diff.inserted.isEmpty {
+            appendCommittedText(diff.inserted, context: context)
+        } else if diff.removedCount > 0 {
+            buffer.removeLast(min(buffer.count, diff.removedCount))
+        } else if fallbackText == "\n" {
+            appendCommittedText("\n", context: context)
+        }
+    }
+
+    private func appendCommittedText(_ text: String, context: KeyboardContext) {
+        if let latestContext, latestContext.signature != context.signature {
+            flush()
+        }
+        latestContext = context
         buffer += text
         if buffer.count >= 180 || text.contains("\n") {
             flush()
         }
-
-        return Unmanaged.passUnretained(event)
     }
 
     private func currentContext(settings: AppSettings) -> KeyboardContext? {
@@ -213,6 +280,7 @@ final class KeyboardMonitorService {
 
     private func requestKeyboardAccessIfNeeded() -> Bool {
         PrivacyPermissionService.inputMonitoringStatus().isAuthorized
+            && PrivacyPermissionService.accessibilityStatus().isAuthorized
     }
 
     private func frontmostWindowTitle(for pid: pid_t) -> String? {
@@ -252,6 +320,140 @@ private struct KeyboardContext {
     var bundleID: String
     var windowTitle: String
     var signature: String
+}
+
+private struct FocusedTextSnapshot {
+    let signature: String
+    let text: String
+
+    static func capture() -> FocusedTextSnapshot? {
+        guard AXIsProcessTrusted() else {
+            return nil
+        }
+
+        let systemWide = AXUIElementCreateSystemWide()
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            systemWide,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedRef
+        ) == .success,
+            let focusedRef else {
+            return nil
+        }
+
+        let element = focusedRef as! AXUIElement
+        guard !isProtected(element),
+              let text = textValue(from: element) else {
+            return nil
+        }
+
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        let role = stringAttribute(kAXRoleAttribute as CFString, from: element) ?? ""
+        let subrole = stringAttribute(kAXSubroleAttribute as CFString, from: element) ?? ""
+        let signature = [
+            String(pid),
+            role,
+            subrole,
+            String(describing: Unmanaged.passUnretained(element).toOpaque())
+        ].joined(separator: "|")
+
+        return FocusedTextSnapshot(signature: signature, text: text)
+    }
+
+    private static func textValue(from element: AXUIElement) -> String? {
+        if let value = copyAttribute(kAXValueAttribute as CFString, from: element) {
+            if let string = value as? String {
+                return string
+            }
+            if let attributed = value as? NSAttributedString {
+                return attributed.string
+            }
+        }
+
+        guard let countValue = copyAttribute(kAXNumberOfCharactersAttribute as CFString, from: element) as? NSNumber else {
+            return nil
+        }
+
+        var range = CFRange(location: 0, length: countValue.intValue)
+        guard let axRange = AXValueCreate(.cfRange, &range) else {
+            return nil
+        }
+
+        var textRef: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(
+            element,
+            kAXStringForRangeParameterizedAttribute as CFString,
+            axRange,
+            &textRef
+        ) == .success else {
+            return nil
+        }
+
+        return textRef as? String
+    }
+
+    private static func isProtected(_ element: AXUIElement) -> Bool {
+        if let protected = copyAttribute("AXProtectedContent" as CFString, from: element) as? Bool,
+           protected {
+            return true
+        }
+
+        let role = stringAttribute(kAXRoleAttribute as CFString, from: element) ?? ""
+        let subrole = stringAttribute(kAXSubroleAttribute as CFString, from: element) ?? ""
+        return [role, subrole].contains { value in
+            value.localizedCaseInsensitiveContains("secure")
+        }
+    }
+
+    private static func stringAttribute(_ attribute: CFString, from element: AXUIElement) -> String? {
+        copyAttribute(attribute, from: element) as? String
+    }
+
+    private static func copyAttribute(_ attribute: CFString, from element: AXUIElement) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else {
+            return nil
+        }
+        return value
+    }
+}
+
+private struct TextDiff {
+    let inserted: String
+    let removedCount: Int
+
+    static func between(_ oldText: String, _ newText: String) -> TextDiff {
+        guard oldText != newText else {
+            return TextDiff(inserted: "", removedCount: 0)
+        }
+
+        let oldCharacters = Array(oldText)
+        let newCharacters = Array(newText)
+        var prefix = 0
+
+        while prefix < oldCharacters.count,
+              prefix < newCharacters.count,
+              oldCharacters[prefix] == newCharacters[prefix] {
+            prefix += 1
+        }
+
+        var suffix = 0
+        while suffix < oldCharacters.count - prefix,
+              suffix < newCharacters.count - prefix,
+              oldCharacters[oldCharacters.count - 1 - suffix] == newCharacters[newCharacters.count - 1 - suffix] {
+            suffix += 1
+        }
+
+        let insertedEnd = newCharacters.count - suffix
+        let inserted = prefix < insertedEnd
+            ? String(newCharacters[prefix..<insertedEnd])
+            : ""
+        let removedCount = max(0, oldCharacters.count - prefix - suffix)
+
+        return TextDiff(inserted: inserted, removedCount: removedCount)
+    }
 }
 
 private extension CGEvent {

@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let output = [
                     "microphone=\(snapshot.microphone.title)",
                     "inputMonitoring=\(snapshot.inputMonitoring.title)",
+                    "accessibility=\(snapshot.accessibility.title)",
                     "screenRecording=\(snapshot.screenRecording.title)"
                 ].joined(separator: "\n")
                 let url = URL(fileURLWithPath: "/tmp/niuma-agent-permissions.txt")

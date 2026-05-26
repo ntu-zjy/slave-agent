@@ -86,6 +86,14 @@ final class AppModel: ObservableObject {
             return
         }
 
+        guard privacyPermissions.accessibility.isAuthorized else {
+            requestPrivacyPermission(.accessibility)
+            keyboardCaptureMessage = "请在系统设置里打开辅助功能权限，中文输入会在提交后记录为中文。"
+            statusMessage = "已打开辅助功能设置。请打开“牛马 Agent”的开关，然后重新打开 App。"
+            updateRecordingState()
+            return
+        }
+
         startActivityIfNeeded()
 
         let started = keyboardMonitor.start(
@@ -582,6 +590,16 @@ final class AppModel: ObservableObject {
             } else {
                 statusMessage = "输入监控已授权。"
             }
+        case .accessibility:
+            var snapshot = privacyPermissions
+            snapshot.accessibility = PrivacyPermissionService.requestAccessibilityAccess()
+            privacyPermissions = snapshot
+            if !snapshot.accessibility.isAuthorized {
+                statusMessage = "已打开辅助功能设置。请打开“牛马 Agent”的开关，然后重新打开 App。"
+                openPrivacySettings(.accessibility)
+            } else {
+                statusMessage = "辅助功能已授权。"
+            }
         }
         schedulePrivacyRefresh()
     }
@@ -633,6 +651,7 @@ enum PrivacyPane {
     case microphone
     case screenRecording
     case inputMonitoring
+    case accessibility
 
     var urlString: String {
         switch self {
@@ -642,6 +661,8 @@ enum PrivacyPane {
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
         case .inputMonitoring:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
+        case .accessibility:
+            return "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
         }
     }
 }
