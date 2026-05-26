@@ -2,6 +2,7 @@ import Foundation
 
 enum AgentWorkerError: LocalizedError {
     case apiKeyMissing
+    case managedServiceMissing
     case requestFailed(String)
     case invalidResponse(String)
     case unsupportedProvider(String)
@@ -10,6 +11,8 @@ enum AgentWorkerError: LocalizedError {
         switch self {
         case .apiKeyMissing:
             return "请先在设置里填写 LLM API Key。"
+        case .managedServiceMissing:
+            return "默认额度服务还没有配置。请切换到“自带 API Key”，或在打包时配置 NIUMA_MANAGED_AI_BASE_URL。"
         case .requestFailed(let message):
             return message
         case .invalidResponse(let message):
@@ -20,6 +23,14 @@ enum AgentWorkerError: LocalizedError {
     }
 }
 
+enum DigestGenerationMilestone {
+    case loadedEvents(Int)
+    case startedDrafting
+    case receivedDraft
+    case normalizedDraft
+    case savedDraft
+}
+
 final class AgentWorkerService {
     private let maxEvents = 180
 
@@ -28,33 +39,57 @@ final class AgentWorkerService {
         inputURL: URL,
         outputURL: URL,
         settings: AppSettings,
-        apiKey: String
+        apiKey: String,
+        progress: (@MainActor (DigestGenerationMilestone) -> Void)? = nil
     ) async throws -> DailyDigest {
-        guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AgentWorkerError.apiKeyMissing
-        }
-
         try FileManager.default.createDirectory(
             at: outputURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
 
         let events = try loadEvents(inputURL, sensitiveWords: settings.sensitiveWords)
+        await progress?(.loadedEvents(events.count))
         let payload = DigestPromptPayload(date: date, eventCount: events.count, events: events)
-        let responseText = try await requestCompletion(
-            provider: settings.provider,
-            model: settings.model,
-            baseURL: settings.baseURL,
-            apiKey: apiKey,
-            payload: payload
-        )
+        let responseText: String
+        await progress?(.startedDrafting)
+        switch settings.credentialMode {
+        case .managed:
+            let managedBaseURL = ManagedAIConfiguration.baseURL
+            guard !managedBaseURL.isEmpty else {
+                throw AgentWorkerError.managedServiceMissing
+            }
+
+            responseText = try await requestCompletion(
+                provider: settings.provider,
+                model: settings.model,
+                baseURL: managedBaseURL,
+                apiKey: nil,
+                payload: payload
+            )
+        case .custom:
+            let trimmedAPIKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedAPIKey.isEmpty else {
+                throw AgentWorkerError.apiKeyMissing
+            }
+
+            responseText = try await requestCompletion(
+                provider: settings.provider,
+                model: settings.model,
+                baseURL: settings.baseURL,
+                apiKey: trimmedAPIKey,
+                payload: payload
+            )
+        }
+        await progress?(.receivedDraft)
 
         try Data(responseText.utf8).write(to: outputURL.withSuffix(".raw.txt"), options: [.atomic])
 
         let json = try extractJSONObject(from: responseText)
         let digest = try normalizeDigest(json, date: date, eventIDs: events.compactMap { UUID(uuidString: $0.id) })
+        await progress?(.normalizedDraft)
         let data = try DateSupport.jsonEncoder.encode(digest)
         try data.write(to: outputURL, options: [.atomic])
+        await progress?(.savedDraft)
         return digest
     }
 
@@ -97,11 +132,14 @@ final class AgentWorkerService {
         provider: String,
         model: String,
         baseURL: String,
-        apiKey: String,
+        apiKey: String?,
         payload: DigestPromptPayload
     ) async throws -> String {
         let normalizedProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if normalizedProvider == "anthropic", baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard let apiKey else {
+                throw AgentWorkerError.managedServiceMissing
+            }
             return try await requestAnthropicCompletion(model: model, apiKey: apiKey, payload: payload)
         }
 
@@ -118,7 +156,7 @@ final class AgentWorkerService {
         provider: String,
         model: String,
         baseURL: String,
-        apiKey: String,
+        apiKey: String?,
         payload: DigestPromptPayload
     ) async throws -> String {
         let endpoint = try endpointURL(provider: provider, baseURL: baseURL, path: "chat/completions")
@@ -126,7 +164,9 @@ final class AgentWorkerService {
         request.httpMethod = "POST"
         request.timeoutInterval = 90
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        if let apiKey, !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
 
         let body = OpenAIChatRequest(
             model: normalizedModel(provider: provider, model: model),
@@ -362,7 +402,7 @@ final class AgentWorkerService {
         if provider == "anthropic", trimmed.hasPrefix("anthropic/") {
             return String(trimmed.dropFirst("anthropic/".count))
         }
-        return trimmed.isEmpty ? "gpt-4o-mini" : trimmed
+        return trimmed.isEmpty ? AppSettings.defaultModel : trimmed
     }
 
     private static func compactMetadata(_ metadata: [String: String]) -> [String: String] {

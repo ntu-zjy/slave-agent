@@ -2,60 +2,137 @@ import Foundation
 import Security
 
 enum KeychainService {
-    private static let service = "SlaveAgent"
+    private static let primaryService = "app.niuma.agent"
+    private static let legacyServices = ["SlaveAgent"]
     private static let account = "llm-api-key"
+    private static var readableServices: [String] {
+        [primaryService] + legacyServices
+    }
 
     static func loadAPIKey() -> String {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
+        for baseQuery in readableServices.flatMap({ lookupQueries(service: $0) }) {
+            var query = baseQuery
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
 
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        query.removeAll()
-
-        guard status == errSecSuccess, let data = item as? Data else {
-            return ""
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &item)
+            if status == errSecSuccess, let data = item as? Data {
+                return String(data: data, encoding: .utf8) ?? ""
+            }
         }
 
-        return String(data: data, encoding: .utf8) ?? ""
+        return ""
     }
 
     static func saveAPIKey(_ value: String) throws {
-        let data = Data(value.utf8)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-
-        if value.isEmpty {
-            SecItemDelete(query as CFDictionary)
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            deleteAllMatches()
             return
         }
 
+        let data = Data(value.utf8)
+
+        try updateExistingAPIKey(data) ?? addAPIKey(data)
+    }
+
+    private static func updateExistingAPIKey(_ data: Data) throws -> Void? {
         let update: [String: Any] = [
             kSecValueData as String: data
         ]
 
-        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-        if status == errSecSuccess {
-            return
+        for query in lookupQueries(service: primaryService) {
+            let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+            if status == errSecSuccess {
+                return ()
+            }
+            if status != errSecItemNotFound {
+                throw saveError(status)
+            }
         }
 
-        var create = query
-        create[kSecValueData as String] = data
-        let createStatus = SecItemAdd(create as CFDictionary, nil)
-        guard createStatus == errSecSuccess else {
-            throw NSError(
-                domain: NSOSStatusErrorDomain,
-                code: Int(createStatus),
-                userInfo: [NSLocalizedDescriptionKey: "Keychain 保存失败：\(createStatus)"]
-            )
+        return nil
+    }
+
+    private static func baseQuery(service: String, dataProtection: Bool = false) -> [String: Any] {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        if dataProtection {
+            query[kSecUseDataProtectionKeychain as String] = true
         }
+        return query
+    }
+
+    private static func lookupQueries(service: String) -> [[String: Any]] {
+        [
+            synchronizedLookupQuery(service: service, dataProtection: false),
+            baseQuery(service: service, dataProtection: false),
+            synchronizedLookupQuery(service: service, dataProtection: true),
+            baseQuery(service: service, dataProtection: true)
+        ]
+    }
+
+    private static func synchronizedLookupQuery(service: String, dataProtection: Bool) -> [String: Any] {
+        var query = baseQuery(service: service, dataProtection: dataProtection)
+        query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
+        return query
+    }
+
+    private static func createQueries(data: Data) -> [[String: Any]] {
+        [
+            createQuery(data: data, dataProtection: false),
+            createQuery(data: data, dataProtection: true)
+        ]
+    }
+
+    private static func createQuery(data: Data, dataProtection: Bool) -> [String: Any] {
+        var query = baseQuery(service: primaryService, dataProtection: dataProtection)
+        query[kSecValueData as String] = data
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return query
+    }
+
+    private static func addAPIKey(_ data: Data) throws {
+        var lastStatus: OSStatus = errSecSuccess
+        for create in createQueries(data: data) {
+            let status = SecItemAdd(create as CFDictionary, nil)
+            if status == errSecSuccess {
+                return
+            }
+
+            lastStatus = status
+            if status == errSecDuplicateItem {
+                deleteAllMatches()
+                let retryStatus = SecItemAdd(create as CFDictionary, nil)
+                if retryStatus == errSecSuccess {
+                    return
+                }
+                lastStatus = retryStatus
+            }
+        }
+
+        throw saveError(lastStatus)
+    }
+
+    private static func deleteAllMatches() {
+        for query in readableServices.flatMap({ lookupQueries(service: $0) }) {
+            var deleteQuery = query
+            deleteQuery[kSecMatchLimit as String] = kSecMatchLimitAll
+            SecItemDelete(deleteQuery as CFDictionary)
+        }
+    }
+
+    private static func saveError(_ status: OSStatus) -> NSError {
+        NSError(
+            domain: NSOSStatusErrorDomain,
+            code: Int(status),
+            userInfo: [
+                NSLocalizedDescriptionKey: "账号密钥没有保存成功。请重新打开 App 后再试一次。（\(status)）"
+            ]
+        )
     }
 }

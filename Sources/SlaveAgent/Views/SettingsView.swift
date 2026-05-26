@@ -5,14 +5,36 @@ struct SettingsView: View {
     @EnvironmentObject private var appModel: AppModel
     @EnvironmentObject private var settingsStore: AppSettingsStore
     @State private var isShowingDeleteConfirmation = false
+    @State private var saveConfirmation: String?
 
     var body: some View {
         Form {
-            Section("模型") {
-                TextField("Provider", text: $settingsStore.settings.provider)
-                TextField("Model", text: $settingsStore.settings.model)
-                TextField("Base URL（可选）", text: $settingsStore.settings.baseURL)
-                SecureField("API Key", text: $settingsStore.apiKey)
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("生成方式", selection: $settingsStore.settings.credentialMode) {
+                        ForEach(ModelCredentialMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    TextField("服务商", text: $settingsStore.settings.provider)
+                    TextField("生成模型", text: $settingsStore.settings.model)
+
+                    if settingsStore.settings.credentialMode == .custom {
+                        TextField("服务地址", text: $settingsStore.settings.baseURL)
+                        SecureField("账号密钥", text: $settingsStore.apiKey)
+                    } else {
+                        HStack {
+                            Text("账号密钥")
+                            Spacer()
+                            Text(ManagedAIConfiguration.isConfigured ? "使用默认额度" : "默认额度未配置")
+                                .foregroundStyle(ManagedAIConfiguration.isConfigured ? Color.secondary : Color.orange)
+                        }
+                    }
+                }
+            } header: {
+                Text("生成")
             }
 
             Section("记录") {
@@ -58,13 +80,13 @@ struct SettingsView: View {
             }
 
             Section("本地语音转写") {
-                Text("使用开源 whisper.cpp，本机离线转写；打包版优先使用 App 内置二进制和模型。")
+                Text("语音会在本机离线转成文字；打包版优先使用内置组件。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
                 TextField("转写语言，例如 zh-CN / en-US", text: $settingsStore.settings.transcriptLocale)
-                TextField("whisper-cli 路径（留空自动查找）", text: $settingsStore.settings.whisperCLIPath)
-                TextField("Whisper 模型路径（留空使用内置模型）", text: $settingsStore.settings.whisperModelPath)
+                TextField("转写程序路径（留空自动查找）", text: $settingsStore.settings.whisperCLIPath)
+                TextField("语音模型路径（留空使用内置模型）", text: $settingsStore.settings.whisperModelPath)
 
                 HStack {
                     Button {
@@ -78,7 +100,7 @@ struct SettingsView: View {
                             NSWorkspace.shared.open(url)
                         }
                     } label: {
-                        Label("查看 whisper.cpp 安装说明", systemImage: "safari")
+                        Label("查看离线转写安装说明", systemImage: "safari")
                     }
                 }
             }
@@ -140,7 +162,7 @@ struct SettingsView: View {
 
             Section("隐私") {
                 VStack(alignment: .leading) {
-                    Text("App 黑名单（每行一个 bundle id 或应用名）")
+                    Text("应用黑名单（每行一个应用名或 bundle id）")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextEditor(text: listBinding(\.appBlacklist))
@@ -158,7 +180,7 @@ struct SettingsView: View {
 
             Section("Git 元信息") {
                 VStack(alignment: .leading) {
-                    Text("Repo 路径（每行一个，只读取当天 commit message 和统计）")
+                    Text("项目目录（每行一个，只读取当天提交说明和统计）")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextEditor(text: listBinding(\.gitRepoPaths))
@@ -170,6 +192,7 @@ struct SettingsView: View {
                 HStack {
                     Button {
                         settingsStore.save()
+                        saveConfirmation = settingsStore.saveError == nil ? "设置已保存。" : nil
                     } label: {
                         Label("保存设置", systemImage: "checkmark.circle")
                     }
@@ -190,6 +213,9 @@ struct SettingsView: View {
                 if let saveError = settingsStore.saveError {
                     Text(saveError)
                         .foregroundStyle(.red)
+                } else if let saveConfirmation {
+                    Text(saveConfirmation)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

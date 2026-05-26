@@ -8,6 +8,7 @@ EXECUTABLE_NAME="SlaveAgent"
 BUNDLE_ID="app.niuma.agent"
 MIN_SYSTEM_VERSION="14.0"
 LEGACY_APP_NAMES=("NiumaAgent" "SlaveAgent")
+MANAGED_AI_BASE_URL="${NIUMA_MANAGED_AI_BASE_URL:-${MANAGED_AI_BASE_URL:-}}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
@@ -66,6 +67,8 @@ cat >"$INFO_PLIST" <<PLIST
   <string>可选：用于读取前台窗口标题，帮助理解工作上下文。</string>
   <key>NSInputMonitoringUsageDescription</key>
   <string>用于在你主动开启工作记录后，把键盘输入片段保存成本地日报素材。</string>
+  <key>NiumaManagedAIBaseURL</key>
+  <string>$MANAGED_AI_BASE_URL</string>
 </dict>
 </plist>
 PLIST

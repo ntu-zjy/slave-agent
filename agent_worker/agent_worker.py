@@ -60,9 +60,9 @@ def parse_args() -> argparse.Namespace:
     generate.add_argument("--input", required=True)
     generate.add_argument("--output", required=True)
     generate.add_argument("--template", default="all")
-    generate.add_argument("--model", default=os.getenv("LLM_MODEL", "openai/gpt-4o-mini"))
-    generate.add_argument("--provider", default="openai")
-    generate.add_argument("--base-url", default=os.getenv("LLM_BASE_URL", ""))
+    generate.add_argument("--model", default=os.getenv("LLM_MODEL", "nvidia/nemotron-3-super-120b-a12b:free"))
+    generate.add_argument("--provider", default="openrouter")
+    generate.add_argument("--base-url", default=os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1"))
     generate.add_argument("--sensitive-words", default="[]")
     generate.add_argument("--max-events", type=int, default=180)
 

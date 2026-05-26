@@ -32,27 +32,18 @@ struct ReportsView: View {
 
     var body: some View {
         ScrollView {
-            if eventStore.digest == nil {
-                ContentUnavailableView {
-                    Label("还没有日报草稿", systemImage: "doc.text")
-                } description: {
-                    Text("生成后可以在这里编辑和复制。")
-                } actions: {
-                    Button {
-                        appModel.generateDigest()
-                    } label: {
-                        Label("生成日报", systemImage: "doc.badge.plus")
-                    }
-                    .disabled(appModel.isGenerating || eventStore.events.isEmpty)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 18) {
+                DigestGenerationProgressView()
+
+                if eventStore.digest == nil {
+                    emptyState
+                } else {
                     reportEditor
                     standupSection
                     followupSection
                 }
-                .padding()
             }
+            .padding()
         }
         .navigationTitle("日报与站会稿")
         .onAppear(perform: loadDigest)
@@ -62,6 +53,17 @@ struct ReportsView: View {
         }
     }
 
+    private var emptyState: some View {
+        ContentUnavailableView {
+            Label("还没有日报草稿", systemImage: "doc.text")
+        } description: {
+            Text(appModel.isGenerating ? "正在生成，完成后会自动出现在这里。" : "生成后可以在这里编辑和复制。")
+        } actions: {
+            GenerateDigestButton(title: "生成日报", isProminent: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 360)
+    }
+
     private var reportEditor: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -69,6 +71,8 @@ struct ReportsView: View {
                     .font(.headline)
 
                 Spacer()
+
+                GenerateDigestButton(title: "重新生成")
 
                 Picker("模板", selection: $selectedTemplate) {
                     ForEach(ReportTemplate.allCases) { template in
@@ -124,7 +128,7 @@ struct ReportsView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     StandupColumnView(title: "昨天完成", items: digest.standup.yesterday)
                     StandupColumnView(title: "今天计划", items: digest.standup.today)
-                    StandupColumnView(title: "Blocker", items: digest.standup.blockers)
+                    StandupColumnView(title: "阻塞事项", items: digest.standup.blockers)
                 }
                 .padding()
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))

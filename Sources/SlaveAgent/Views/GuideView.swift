@@ -11,19 +11,23 @@ struct GuideView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("下班前 3 分钟，把今天能写的事捞出来")
                         .font(.largeTitle.weight(.semibold))
-                    Text("先配置模型和权限，开工时点开始记录。语音、键盘片段、前台 App、Quick Capture 和 Git 提交会进入本地素材池。")
+                    Text("先选择生成方式并打开权限，开工时点开始记录。语音、键盘片段、前台窗口、Quick Capture 和 Git 提交会进入本地素材池。")
                         .foregroundStyle(.secondary)
                 }
 
                 HStack(spacing: 12) {
                     SettingsLink {
-                        Label("配置模型与隐私", systemImage: "gearshape")
+                        Label("设置生成与隐私", systemImage: "gearshape")
                     }
 
                     Button {
                         selection = .timeline
                     } label: {
                         Label("打开时间线", systemImage: "clock")
+                    }
+
+                    GenerateDigestButton(title: "生成日报", isProminent: true) {
+                        selection = .reports
                     }
 
                     Button {
@@ -41,11 +45,13 @@ struct GuideView: View {
                     .disabled(appModel.audioCaptureState.isRecording)
                 }
 
+                DigestGenerationProgressView()
+
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
                     GuideCard(
-                        title: "1. 配置模型",
+                        title: "1. 选择生成方式",
                         systemImage: "key",
-                        detail: "在设置里填 provider、model 和 API key。Key 会进 macOS Keychain。"
+                        detail: "可以直接使用默认额度，也可以接入自己的生成账号。"
                     )
 
                     GuideCard(
@@ -55,9 +61,9 @@ struct GuideView: View {
                     )
 
                     GuideCard(
-                        title: "3. 本地转写已内置",
+                        title: "3. 本机语音转文字",
                         systemImage: "waveform",
-                        detail: "打包版内置 whisper.cpp 和 base 模型，语音转写默认离线完成。"
+                        detail: "打包版已内置离线转写能力，用户无需安装额外环境。"
                     )
 
                     GuideCard(

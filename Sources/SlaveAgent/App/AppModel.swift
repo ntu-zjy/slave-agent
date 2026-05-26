@@ -39,6 +39,7 @@ final class AppModel: ObservableObject {
     @Published var statusMessage = "准备开工。"
     @Published var generationError: String?
     @Published var isGenerating = false
+    @Published var generationProgress: DigestGenerationProgress?
     @Published var audioCaptureState: AudioCaptureState = .idle
     @Published var lastAudioTranscript: WorkEvent?
     @Published var isKeyboardCapturing = false
@@ -50,6 +51,8 @@ final class AppModel: ObservableObject {
     private let keyboardMonitor = KeyboardMonitorService()
     private let agentWorker = AgentWorkerService()
     private let audioService: AudioTranscriptionService
+    private var generationTask: Task<Void, Never>?
+    private var clearGenerationProgressTask: Task<Void, Never>?
 
     init(
         settingsStore: AppSettingsStore = AppSettingsStore(),
@@ -288,32 +291,207 @@ final class AppModel: ObservableObject {
             return
         }
 
+        clearGenerationProgressTask?.cancel()
         settingsStore.save()
         collectGitMetadata()
         eventStore.refreshToday()
 
+        let currentEventCount = eventStore.events.count
+        guard currentEventCount > 0 else {
+            generationError = "先记录一些素材，再生成日报。"
+            statusMessage = generationError ?? "先记录一些素材。"
+            return
+        }
+
         isGenerating = true
         generationError = nil
-        statusMessage = "正在把今天能写的事捞出来..."
+        generationProgress = DigestGenerationProgress(
+            phase: .collecting,
+            eventCount: currentEventCount,
+            message: "正在把今天的语音、键盘片段、窗口记录和手动笔记合到一起。"
+        )
+        statusMessage = "正在整理今天的素材..."
 
-        Task {
+        generationTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+
             do {
+                try Task.checkCancellation()
                 let digest = try await agentWorker.generateDigest(
                     date: eventStore.activeDate,
                     inputURL: eventStore.eventsURL(),
                     outputURL: eventStore.digestURL(),
                     settings: settingsStore.settings,
-                    apiKey: settingsStore.apiKey
+                    apiKey: settingsStore.apiKey,
+                    progress: { [weak self] milestone in
+                        self?.applyGenerationMilestone(milestone)
+                    }
+                )
+                try Task.checkCancellation()
+                updateGenerationProgress(
+                    phase: .saving,
+                    progress: 0.94,
+                    message: "草稿已经写好，正在放进今天的日报页。"
                 )
                 try eventStore.saveDigest(digest)
-                statusMessage = "日报草稿生成好了。"
+                updateGenerationProgress(
+                    phase: .finished,
+                    progress: 1,
+                    message: "日报、站会稿和待跟进事项都准备好了，可以继续编辑。"
+                )
+                statusMessage = "日报草稿已生成，可以继续编辑。"
+                scheduleGenerationProgressClear()
             } catch {
-                generationError = error.localizedDescription
-                statusMessage = "生成失败：\(error.localizedDescription)"
+                if isGenerationCancellation(error) {
+                    generationError = nil
+                    updateGenerationProgress(
+                        phase: .cancelled,
+                        progress: generationProgress?.displayProgress() ?? 0,
+                        message: "已停止生成，当前草稿没有被覆盖。"
+                    )
+                    statusMessage = "已停止生成。"
+                    scheduleGenerationProgressClear(after: 2.5)
+                } else {
+                    let friendlyMessage = friendlyGenerationError(error)
+                    generationError = friendlyMessage
+                    updateGenerationProgress(
+                        phase: .failed,
+                        progress: generationProgress?.displayProgress() ?? 0,
+                        message: friendlyMessage
+                    )
+                    statusMessage = friendlyMessage
+                }
             }
 
             isGenerating = false
+            generationTask = nil
         }
+    }
+
+    func cancelDigestGeneration() {
+        guard isGenerating else {
+            return
+        }
+
+        statusMessage = "正在停止生成..."
+        updateGenerationProgress(
+            phase: generationProgress?.phase ?? .drafting,
+            progress: generationProgress?.displayProgress() ?? 0,
+            message: "正在停止，当前草稿不会被覆盖。"
+        )
+        generationTask?.cancel()
+    }
+
+    private func applyGenerationMilestone(_ milestone: DigestGenerationMilestone) {
+        switch milestone {
+        case .loadedEvents(let count):
+            updateGenerationProgress(
+                phase: .preparing,
+                eventCount: count,
+                progress: 0.24,
+                message: "已找到 \(count) 条素材，正在保留适合写进日报的部分。"
+            )
+            statusMessage = "已找到 \(count) 条素材，正在筛选..."
+        case .startedDrafting:
+            updateGenerationProgress(
+                phase: .drafting,
+                progress: 0.38,
+                message: ""
+            )
+            statusMessage = "正在起草日报和站会稿..."
+        case .receivedDraft:
+            updateGenerationProgress(
+                phase: .shaping,
+                progress: 0.78,
+                message: "草稿已经返回，正在拆成日报、站会稿和待跟进事项。"
+            )
+            statusMessage = "草稿已返回，正在整理版本..."
+        case .normalizedDraft:
+            updateGenerationProgress(
+                phase: .saving,
+                progress: 0.9,
+                message: "正在检查格式并保存到今天的本地草稿。"
+            )
+            statusMessage = "正在保存日报草稿..."
+        case .savedDraft:
+            updateGenerationProgress(
+                phase: .saving,
+                progress: 0.95,
+                message: "快好了，正在刷新页面。"
+            )
+        }
+    }
+
+    private func updateGenerationProgress(
+        phase: DigestGenerationPhase,
+        eventCount: Int? = nil,
+        progress: Double? = nil,
+        message: String
+    ) {
+        let now = Date()
+        generationProgress = DigestGenerationProgress(
+            phase: phase,
+            eventCount: eventCount ?? generationProgress?.eventCount ?? eventStore.events.count,
+            startedAt: generationProgress?.startedAt ?? now,
+            updatedAt: now,
+            progress: progress,
+            message: message
+        )
+    }
+
+    private func scheduleGenerationProgressClear(after seconds: Double = 4) {
+        clearGenerationProgressTask?.cancel()
+        clearGenerationProgressTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            if Task.isCancelled {
+                return
+            }
+
+            await MainActor.run {
+                guard let self, !self.isGenerating else {
+                    return
+                }
+                self.generationProgress = nil
+                self.clearGenerationProgressTask = nil
+            }
+        }
+    }
+
+    private func friendlyGenerationError(_ error: Error) -> String {
+        if let workerError = error as? AgentWorkerError {
+            switch workerError {
+            case .apiKeyMissing:
+                return "还没有填写自己的生成账号密钥。请到设置里补上，或切回默认额度。"
+            case .managedServiceMissing:
+                return "默认额度暂时还没接好。可以先到设置里切换成“自带 API Key”。"
+            case .requestFailed:
+                return "生成服务暂时没有成功返回，可能是网络拥堵或额度繁忙。稍后重试通常就好。"
+            case .invalidResponse:
+                return "这次返回的内容不完整，当前草稿没有被覆盖。请重试一次。"
+            case .unsupportedProvider:
+                return "当前生成配置不可用。请到设置里换一个可用的生成方式。"
+            }
+        }
+
+        if error is URLError {
+            return "网络连接不稳定，生成没有完成。请检查网络后重试。"
+        }
+
+        return "生成时遇到问题，当前草稿没有被覆盖。请稍后重试。"
+    }
+
+    private func isGenerationCancellation(_ error: Error) -> Bool {
+        if error is CancellationError {
+            return true
+        }
+
+        if let urlError = error as? URLError, urlError.code == .cancelled {
+            return true
+        }
+
+        return false
     }
 
     func deleteToday() {

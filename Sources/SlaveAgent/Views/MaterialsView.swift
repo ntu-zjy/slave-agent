@@ -6,31 +6,38 @@ struct MaterialsView: View {
 
     var body: some View {
         ScrollView {
-            if let digest = eventStore.digest {
-                VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 18) {
+                DigestGenerationProgressView()
+
+                if let digest = eventStore.digest {
+                    HStack {
+                        Label("素材池", systemImage: "tray.full")
+                            .font(.headline)
+
+                        Spacer()
+
+                        GenerateDigestButton(title: "重新整理")
+                    }
+
                     DigestSectionView(title: "今日完成", systemImage: "checkmark.circle", items: digest.materials.completed)
                     DigestSectionView(title: "沟通对齐", systemImage: "bubble.left.and.bubble.right", items: digest.materials.communications)
                     DigestSectionView(title: "问题排查", systemImage: "stethoscope", items: digest.materials.investigations)
-                    DigestSectionView(title: "风险 / Blocker", systemImage: "exclamationmark.triangle", items: digest.materials.risks)
+                    DigestSectionView(title: "风险与阻塞", systemImage: "exclamationmark.triangle", items: digest.materials.risks)
                     DigestSectionView(title: "明日计划", systemImage: "calendar.badge.clock", items: digest.materials.tomorrow)
                     DigestSectionView(title: "待跟进", systemImage: "arrow.triangle.2.circlepath", items: digest.followups)
                     DigestSectionView(title: "疑似敏感内容", systemImage: "lock.shield", items: digest.excludedSensitiveItems)
-                }
-                .padding()
-            } else {
-                ContentUnavailableView {
-                    Label("还没有素材池", systemImage: "tray.full")
-                } description: {
-                    Text("先记录一些素材，然后点击生成日报。")
-                } actions: {
-                    Button {
-                        appModel.generateDigest()
-                    } label: {
-                        Label("生成素材池", systemImage: "doc.badge.plus")
+                } else {
+                    ContentUnavailableView {
+                        Label("还没有素材池", systemImage: "tray.full")
+                    } description: {
+                        Text(appModel.isGenerating ? "正在整理，完成后会自动出现在这里。" : "先记录一些素材，然后生成日报。")
+                    } actions: {
+                        GenerateDigestButton(title: "整理素材池", isProminent: true)
                     }
-                    .disabled(appModel.isGenerating || eventStore.events.isEmpty)
+                    .frame(maxWidth: .infinity, minHeight: 360)
                 }
             }
+            .padding()
         }
         .navigationTitle("日报素材池")
     }

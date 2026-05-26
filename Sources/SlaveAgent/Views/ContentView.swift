@@ -69,13 +69,9 @@ struct ContentView: View {
                         Label("设置", systemImage: "gearshape")
                     }
 
-                    Button {
-                        appModel.generateDigest()
+                    GenerateDigestButton(title: "生成日报") {
                         selection = .reports
-                    } label: {
-                        Label(appModel.isGenerating ? "生成中" : "生成日报", systemImage: "doc.badge.plus")
                     }
-                    .disabled(appModel.isGenerating || eventStore.events.isEmpty)
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -137,15 +133,27 @@ private struct StatusBarView: View {
             Text("\(eventStore.events.count) 条素材")
                 .foregroundStyle(.secondary)
 
-            Text(appModel.statusMessage)
-                .lineLimit(1)
+            if let progress = appModel.generationProgress {
+                SwiftUI.TimelineView(.periodic(from: progress.startedAt, by: 1)) { context in
+                    HStack(spacing: 8) {
+                        Text(progress.phase.title)
+                            .lineLimit(1)
+                        if progress.phase.isWorking || progress.phase == .finished {
+                            ProgressView(value: progress.displayProgress(at: context.date))
+                                .progressViewStyle(.linear)
+                                .frame(width: 120)
+                        }
+                        Text(progress.elapsedText(at: context.date))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+            } else {
+                Text(appModel.statusMessage)
+                    .lineLimit(1)
+            }
 
             Spacer()
-
-            if appModel.isGenerating {
-                ProgressView()
-                    .controlSize(.small)
-            }
         }
         .font(.caption)
         .padding(.horizontal)

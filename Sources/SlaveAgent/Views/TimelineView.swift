@@ -165,7 +165,7 @@ private struct LiveAudioStatusView: View {
                         .lineLimit(3)
                 }
             } else {
-                Text("当前版本是准实时：先录一个短切片，再用本地 whisper.cpp 转写，完成后自动进入时间线。")
+                Text("语音会分段转成文字，完成后自动进入时间线。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -201,7 +201,7 @@ private struct EmptyTimelineView: View {
         ContentUnavailableView {
             Label("还没有今日素材", systemImage: "tray")
         } description: {
-            Text("开工时点开始记录；模型、权限和黑名单都在设置里。")
+            Text("开工时点开始记录；生成方式、权限和隐私名单都在设置里。")
         } actions: {
             HStack {
                 Button {

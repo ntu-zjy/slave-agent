@@ -109,11 +109,42 @@ struct SlaveAgentTests {
         """
 
         let settings = try DateSupport.jsonDecoder.decode(AppSettings.self, from: Data(legacy.utf8))
+        #expect(settings.credentialMode == .managed)
         #expect(settings.enableKeyboardCapture)
         #expect(settings.keyboardFlushSeconds == 45)
         #expect(settings.audioSilenceThreshold == 0.003)
         #expect(settings.whisperCLIPath.isEmpty)
         #expect(settings.whisperModelPath.isEmpty)
+    }
+
+    @Test func appSettingsDefaultsUseOpenRouterManagedMode() {
+        let settings = AppSettings.defaults
+        #expect(settings.credentialMode == .managed)
+        #expect(settings.provider == "openrouter")
+        #expect(settings.model == "nvidia/nemotron-3-super-120b-a12b:free")
+        #expect(settings.baseURL == "https://openrouter.ai/api/v1")
+    }
+
+    @Test func appSettingsStoreMigratesOldDefaultModel() throws {
+        let suiteName = "SlaveAgentTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let legacy = """
+        {
+          "provider": "openai",
+          "model": "openai/gpt-4o-mini",
+          "baseURL": "",
+          "transcriptLocale": "zh-CN"
+        }
+        """
+
+        defaults.set(Data(legacy.utf8), forKey: "SlaveAgent.AppSettings.v1")
+        let store = AppSettingsStore(defaults: defaults)
+        #expect(store.settings.credentialMode == .managed)
+        #expect(store.settings.provider == AppSettings.defaultProvider)
+        #expect(store.settings.model == AppSettings.defaultModel)
+        #expect(store.settings.baseURL == AppSettings.defaultBaseURL)
     }
 
     @Test func keyboardInputEventCodableRoundTrip() throws {
