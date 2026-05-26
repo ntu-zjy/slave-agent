@@ -106,7 +106,7 @@ struct SettingsView: View {
             }
 
             Section("权限") {
-                Text("中文输入需要输入监控和辅助功能权限：前者感知输入动作，后者读取输入法提交后的文字。打开后请重新打开 App。")
+                Text("键盘记录需要输入监控和辅助功能两项权限；第二项用于读取输入法提交后的中文。打开后请退出并重新打开 App。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -163,7 +163,7 @@ struct SettingsView: View {
                 )
 
                 HStack {
-                    Text("授权后回到 App 会自动刷新；如果系统设置里没有出现本 App，请退出后从“应用程序”重新打开。")
+                    Text("如果系统设置里已经打开但这里仍显示未开启，请关闭该开关再打开一次，然后从“应用程序”重新启动 App。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 

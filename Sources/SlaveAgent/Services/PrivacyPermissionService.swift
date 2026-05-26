@@ -85,12 +85,7 @@ enum PrivacyPermissionService {
     }
 
     static func inputMonitoringStatus() -> PrivacyPermissionStatus {
-        let explicitStatus = explicitInputMonitoringStatus()
-        if explicitStatus.isAuthorized || canCreateKeyboardEventTap() {
-            return .authorized
-        }
-
-        return explicitStatus
+        explicitInputMonitoringStatus()
     }
 
     static func requestInputMonitoringAccess() -> PrivacyPermissionStatus {
@@ -139,7 +134,7 @@ enum PrivacyPermissionService {
         }
     }
 
-    private static func canCreateKeyboardEventTap() -> Bool {
+    static func canCreateKeyboardEventTap() -> Bool {
         let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -156,6 +151,32 @@ enum PrivacyPermissionService {
 
         CGEvent.tapEnable(tap: tap, enable: false)
         return true
+    }
+
+    static func diagnosticsLines() -> [String] {
+        [
+            "microphone=\(microphoneStatus().title)",
+            "inputMonitoring=\(inputMonitoringStatus().title)",
+            "inputMonitoringPreflight=\(CGPreflightListenEventAccess() ? "true" : "false")",
+            "inputMonitoringIOHID=\(inputMonitoringIOHIDDescription())",
+            "accessibility=\(accessibilityStatus().title)",
+            "accessibilityTrusted=\(AXIsProcessTrusted() ? "true" : "false")",
+            "keyboardEventTapAvailable=\(canCreateKeyboardEventTap() ? "true" : "false")",
+            "screenRecording=\(screenRecordingStatus().title)"
+        ]
+    }
+
+    private static func inputMonitoringIOHIDDescription() -> String {
+        switch IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) {
+        case kIOHIDAccessTypeGranted:
+            return "granted"
+        case kIOHIDAccessTypeDenied:
+            return "denied"
+        case kIOHIDAccessTypeUnknown:
+            return "unknown"
+        default:
+            return "other"
+        }
     }
 
     static func screenRecordingStatus() -> PrivacyPermissionStatus {

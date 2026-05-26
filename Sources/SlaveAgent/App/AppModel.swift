@@ -80,15 +80,15 @@ final class AppModel: ObservableObject {
 
         guard privacyPermissions.inputMonitoring.isAuthorized else {
             requestPrivacyPermission(.inputMonitoring)
-            keyboardCaptureMessage = "请在系统设置里打开输入监控权限，然后重新打开 App。"
-            statusMessage = "已打开输入监控设置。请打开“牛马 Agent”的开关，然后重新打开 App。"
+            keyboardCaptureMessage = "请先在系统设置里打开输入监控，然后退出并重新打开 App。"
+            statusMessage = "已打开输入监控设置。请打开“牛马 Agent”的开关；如果已经打开，请先关闭再打开。"
             updateRecordingState()
             return
         }
 
         guard privacyPermissions.accessibility.isAuthorized else {
             requestPrivacyPermission(.accessibility)
-            keyboardCaptureMessage = "请在系统设置里打开辅助功能权限，中文输入会在提交后记录为中文。"
+            keyboardCaptureMessage = "还需要打开辅助功能，中文输入才会按提交后的文字记录。"
             statusMessage = "已打开辅助功能设置。请打开“牛马 Agent”的开关，然后重新打开 App。"
             updateRecordingState()
             return
@@ -585,7 +585,7 @@ final class AppModel: ObservableObject {
             snapshot.inputMonitoring = PrivacyPermissionService.requestInputMonitoringAccess()
             privacyPermissions = snapshot
             if !snapshot.inputMonitoring.isAuthorized {
-                statusMessage = "已打开输入监控设置。请打开“牛马 Agent”的开关，然后重新打开 App。"
+                statusMessage = "已打开输入监控设置。请打开“牛马 Agent”的开关；如果已经打开，请先关闭再打开。"
                 openPrivacySettings(.inputMonitoring)
             } else {
                 statusMessage = "输入监控已授权。"

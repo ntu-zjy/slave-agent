@@ -39,7 +39,11 @@ final class KeyboardMonitorService {
         self.errorHandler = errorHandler
 
         guard requestKeyboardAccessIfNeeded() else {
-            errorHandler("键盘记录需要开启输入监控和辅助功能权限。")
+            if !PrivacyPermissionService.inputMonitoringStatus().isAuthorized {
+                errorHandler("键盘记录需要先开启输入监控。")
+            } else {
+                errorHandler("键盘记录还需要开启辅助功能，才能读取中文输入。")
+            }
             return false
         }
 
@@ -52,7 +56,7 @@ final class KeyboardMonitorService {
             callback: KeyboardMonitorService.eventCallback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
-            errorHandler("键盘记录启动失败，请确认输入监控和辅助功能权限已开启。")
+            errorHandler("键盘记录启动失败。请关闭再打开输入监控和辅助功能开关，然后重新打开 App。")
             return false
         }
 

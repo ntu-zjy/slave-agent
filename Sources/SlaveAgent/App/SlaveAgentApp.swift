@@ -67,13 +67,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if ProcessInfo.processInfo.arguments.contains("--dump-privacy-permissions") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                let snapshot = PrivacyPermissionService.currentSnapshot()
-                let output = [
-                    "microphone=\(snapshot.microphone.title)",
-                    "inputMonitoring=\(snapshot.inputMonitoring.title)",
-                    "accessibility=\(snapshot.accessibility.title)",
-                    "screenRecording=\(snapshot.screenRecording.title)"
-                ].joined(separator: "\n")
+                let bundlePath = Bundle.main.bundleURL.path
+                let output = (["bundlePath=\(bundlePath)"] + PrivacyPermissionService.diagnosticsLines())
+                    .joined(separator: "\n")
                 let url = URL(fileURLWithPath: "/tmp/niuma-agent-permissions.txt")
                 try? output.write(to: url, atomically: true, encoding: .utf8)
                 NSApp.terminate(nil)
