@@ -212,7 +212,7 @@ final class KeyboardMonitorService {
     }
 
     private func requestKeyboardAccessIfNeeded() -> Bool {
-        PrivacyPermissionService.requestInputMonitoringAccess().isAuthorized
+        PrivacyPermissionService.inputMonitoringStatus().isAuthorized
     }
 
     private func frontmostWindowTitle(for pid: pid_t) -> String? {

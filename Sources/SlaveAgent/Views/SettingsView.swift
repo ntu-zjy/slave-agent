@@ -106,6 +106,10 @@ struct SettingsView: View {
             }
 
             Section("权限") {
+                Text("输入监控需要在系统设置里手动打开开关；打开后请重新打开 App，让系统重新加载授权。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 PermissionStatusRow(
                     title: "麦克风",
                     systemImage: "mic",
@@ -146,7 +150,7 @@ struct SettingsView: View {
                 )
 
                 HStack {
-                    Text("授权后回到 App 会自动刷新；输入监控刚开启后如果仍启动失败，重新打开 App 即可生效。")
+                    Text("授权后回到 App 会自动刷新；如果系统设置里没有出现本 App，请退出后从“应用程序”重新打开。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -274,14 +278,34 @@ private struct PermissionStatusRow: View {
 
             Spacer()
 
-            Button(action: requestAction) {
-                Label(requestTitle, systemImage: "hand.tap")
+            Button(action: primaryAction) {
+                Label(primaryActionTitle, systemImage: primaryActionImage)
             }
+            .disabled(status.isAuthorized)
 
             Button(action: settingsAction) {
                 Label("系统设置", systemImage: "gearshape")
             }
         }
+    }
+
+    private var primaryActionTitle: String {
+        switch status {
+        case .authorized:
+            return "已完成"
+        case .denied, .restricted:
+            return "打开设置"
+        default:
+            return requestTitle
+        }
+    }
+
+    private var primaryActionImage: String {
+        status.isAuthorized ? "checkmark.circle" : "hand.tap"
+    }
+
+    private func primaryAction() {
+        requestAction()
     }
 }
 

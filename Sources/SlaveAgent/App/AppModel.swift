@@ -77,6 +77,15 @@ final class AppModel: ObservableObject {
         settingsStore.save()
         eventStore.refreshToday()
         refreshPrivacyPermissions()
+
+        guard privacyPermissions.inputMonitoring.isAuthorized else {
+            requestPrivacyPermission(.inputMonitoring)
+            keyboardCaptureMessage = "请在系统设置里打开输入监控权限，然后重新打开 App。"
+            statusMessage = "已打开输入监控设置。请打开“牛马 Agent”的开关，然后重新打开 App。"
+            updateRecordingState()
+            return
+        }
+
         startActivityIfNeeded()
 
         let started = keyboardMonitor.start(
@@ -547,7 +556,10 @@ final class AppModel: ObservableObject {
                 snapshot.microphone = status
                 privacyPermissions = snapshot
                 if !status.isAuthorized {
+                    statusMessage = "已打开麦克风设置。请允许“牛马 Agent”使用麦克风。"
                     openPrivacySettings(.microphone)
+                } else {
+                    statusMessage = "麦克风已授权。"
                 }
             }
         case .screenRecording:
@@ -555,14 +567,20 @@ final class AppModel: ObservableObject {
             snapshot.screenRecording = PrivacyPermissionService.requestScreenRecordingAccess()
             privacyPermissions = snapshot
             if !snapshot.screenRecording.isAuthorized {
+                statusMessage = "已打开屏幕录制设置。请打开“牛马 Agent”的开关。"
                 openPrivacySettings(.screenRecording)
+            } else {
+                statusMessage = "屏幕录制已授权。"
             }
         case .inputMonitoring:
             var snapshot = privacyPermissions
             snapshot.inputMonitoring = PrivacyPermissionService.requestInputMonitoringAccess()
             privacyPermissions = snapshot
             if !snapshot.inputMonitoring.isAuthorized {
+                statusMessage = "已打开输入监控设置。请打开“牛马 Agent”的开关，然后重新打开 App。"
                 openPrivacySettings(.inputMonitoring)
+            } else {
+                statusMessage = "输入监控已授权。"
             }
         }
         schedulePrivacyRefresh()
@@ -574,7 +592,7 @@ final class AppModel: ObservableObject {
 
     private func schedulePrivacyRefresh() {
         Task { [weak self] in
-            for seconds in [1.0, 3.0, 8.0] {
+            for seconds in [1.0, 3.0, 8.0, 15.0, 30.0] {
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 self?.refreshPrivacyPermissions()
             }

@@ -11,6 +11,7 @@ INCLUDE_WHISPER="${INCLUDE_WHISPER:-1}"
 WHISPER_MODEL="${WHISPER_MODEL:-base}"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 MANAGED_AI_BASE_URL="${NIUMA_MANAGED_AI_BASE_URL:-${MANAGED_AI_BASE_URL:-}}"
+KEEP_LOOSE_APP="${KEEP_LOOSE_APP:-0}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
@@ -196,7 +197,12 @@ hdiutil create -volname "$DISPLAY_NAME" -srcfolder "$DMG_ROOT" -ov -format UDZO 
 ditto -c -k --keepParent "$APP_BUNDLE" "$ZIP_PATH"
 rm -rf "$DMG_ROOT"
 
-echo "App: $APP_BUNDLE"
+if [[ "$KEEP_LOOSE_APP" == "1" ]]; then
+  echo "App: $APP_BUNDLE"
+else
+  rm -rf "$APP_BUNDLE"
+  echo "App: removed loose bundle after packaging to avoid duplicate LaunchServices/TCC identity"
+fi
 echo "DMG: $DMG_PATH"
 echo "ZIP: $ZIP_PATH"
 echo "Signing identity: $SIGN_IDENTITY"

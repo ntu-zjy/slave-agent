@@ -82,7 +82,11 @@ enum PrivacyPermissionService {
 
     static func inputMonitoringStatus() -> PrivacyPermissionStatus {
         let explicitStatus = explicitInputMonitoringStatus()
-        if explicitStatus.isAuthorized || canCreateKeyboardEventTap() {
+        if explicitStatus.isAuthorized {
+            return .authorized
+        }
+
+        if explicitStatus == .unknown, canCreateKeyboardEventTap() {
             return .authorized
         }
 
@@ -90,15 +94,15 @@ enum PrivacyPermissionService {
     }
 
     static func requestInputMonitoringAccess() -> PrivacyPermissionStatus {
-        if explicitInputMonitoringStatus().isAuthorized {
-            return .authorized
-        }
-
-        if IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) {
+        if inputMonitoringStatus().isAuthorized {
             return .authorized
         }
 
         if CGRequestListenEventAccess() {
+            return .authorized
+        }
+
+        if IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) {
             return .authorized
         }
 
