@@ -1,10 +1,19 @@
 import AppKit
+import Darwin
 import SwiftUI
 
 @main
 struct SlaveAgentApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var appModel = AppModel()
+
+    init() {
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--dump-privacy-permissions") {
+            AppDelegate.writePrivacyDiagnostics()
+            Darwin.exit(0)
+        }
+    }
 
     var body: some Scene {
         WindowGroup("牛马 Agent", id: "main") {
@@ -51,29 +60,47 @@ struct SlaveAgentApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let arguments = ProcessInfo.processInfo.arguments
+        let isUtilityLaunch = arguments.contains { argument in
+            argument.hasPrefix("--dump-")
+                || argument.hasPrefix("--request-")
+        }
+
         if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = icon
         }
 
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        if !isUtilityLaunch {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+        }
 
-        if ProcessInfo.processInfo.arguments.contains("--request-input-monitoring") {
+        if arguments.contains("--request-input-monitoring") || arguments.contains("--request-keyboard-permissions") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 _ = PrivacyPermissionService.requestInputMonitoringAccess()
             }
         }
 
-        if ProcessInfo.processInfo.arguments.contains("--dump-privacy-permissions") {
+        if arguments.contains("--request-accessibility") || arguments.contains("--request-keyboard-permissions") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                let bundlePath = Bundle.main.bundleURL.path
-                let output = (["bundlePath=\(bundlePath)"] + PrivacyPermissionService.diagnosticsLines())
-                    .joined(separator: "\n")
-                let url = URL(fileURLWithPath: "/tmp/niuma-agent-permissions.txt")
-                try? output.write(to: url, atomically: true, encoding: .utf8)
+                _ = PrivacyPermissionService.requestAccessibilityAccess()
+            }
+        }
+
+        if arguments.contains("--dump-privacy-permissions") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                Self.writePrivacyDiagnostics()
                 NSApp.terminate(nil)
             }
         }
+    }
+
+    static func writePrivacyDiagnostics() {
+        let bundlePath = Bundle.main.bundleURL.path
+        let output = (["bundlePath=\(bundlePath)"] + PrivacyPermissionService.diagnosticsLines())
+            .joined(separator: "\n")
+        let url = URL(fileURLWithPath: "/tmp/niuma-agent-permissions.txt")
+        try? output.write(to: url, atomically: true, encoding: .utf8)
     }
 }

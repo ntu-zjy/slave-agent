@@ -202,6 +202,13 @@ final class KeyboardMonitorService {
 
         guard let snapshot = FocusedTextSnapshot.capture() else {
             latestTextSnapshot = nil
+            if KeyboardFallbackPolicy.shouldSuppressUnverifiedFallback(text: fallbackText, keyCode: keyCode) {
+                if lastSuppressedFallbackContextSignature != context.signature {
+                    lastSuppressedFallbackContextSignature = context.signature
+                    errorHandler?("当前 App 没有暴露提交后的文字，已跳过未确认的键盘片段。")
+                }
+                return
+            }
             appendFallbackText(fallbackText, keyCode: keyCode, context: context)
             return
         }
@@ -589,6 +596,15 @@ struct TextDiff {
 }
 
 enum KeyboardFallbackPolicy {
+    static func shouldSuppressUnverifiedFallback(text: String, keyCode: Int64) -> Bool {
+        guard keyCode != 51,
+              !text.isEmpty else {
+            return false
+        }
+
+        return isPrintableASCII(text)
+    }
+
     static func shouldSuppressRawFallback(text: String, keyCode: Int64, isLikelyCJKInputSource: Bool) -> Bool {
         guard isLikelyCJKInputSource,
               !text.isEmpty,
@@ -596,7 +612,11 @@ enum KeyboardFallbackPolicy {
             return false
         }
 
-        return text.unicodeScalars.allSatisfy { scalar in
+        return isPrintableASCII(text)
+    }
+
+    private static func isPrintableASCII(_ text: String) -> Bool {
+        text.unicodeScalars.allSatisfy { scalar in
             scalar.value >= 32 && scalar.value <= 126
         }
     }

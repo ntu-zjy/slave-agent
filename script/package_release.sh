@@ -50,9 +50,16 @@ capture_keychain_search_list() {
 
 restore_keychain_search_list() {
   [[ "$KEYCHAIN_SEARCH_LIST_CHANGED" == "1" ]] || return 0
-  if [[ "${#ORIGINAL_KEYCHAINS[@]}" -gt 0 ]]; then
-    security list-keychains -d user -s "${ORIGINAL_KEYCHAINS[@]}" >/dev/null 2>&1 || true
-  fi
+  keep_local_keychain_in_search_list >/dev/null 2>&1 || true
+}
+
+keep_local_keychain_in_search_list() {
+  local keychains=("$LOCAL_SIGNING_KEYCHAIN")
+  for keychain in "${ORIGINAL_KEYCHAINS[@]}"; do
+    [[ "$keychain" == "$LOCAL_SIGNING_KEYCHAIN" ]] && continue
+    keychains+=("$keychain")
+  done
+  security list-keychains -d user -s "${keychains[@]}"
 }
 
 ensure_local_signing_identity() {
@@ -89,7 +96,7 @@ ensure_local_signing_identity() {
 
   capture_keychain_search_list
   security unlock-keychain -p "" "$LOCAL_SIGNING_KEYCHAIN" >/dev/null
-  security list-keychains -d user -s "$LOCAL_SIGNING_KEYCHAIN" "${ORIGINAL_KEYCHAINS[@]}" >/dev/null
+  keep_local_keychain_in_search_list >/dev/null
   KEYCHAIN_SEARCH_LIST_CHANGED=1
   SIGN_IDENTITY="$LOCAL_SIGNING_IDENTITY"
 }

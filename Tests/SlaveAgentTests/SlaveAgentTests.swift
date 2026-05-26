@@ -190,6 +190,9 @@ struct SlaveAgentTests {
                 isLikelyCJKInputSource: false
             )
         )
+        #expect(KeyboardFallbackPolicy.shouldSuppressUnverifiedFallback(text: "zhong wen", keyCode: 6))
+        #expect(!KeyboardFallbackPolicy.shouldSuppressUnverifiedFallback(text: "中文", keyCode: 6))
+        #expect(!KeyboardFallbackPolicy.shouldSuppressUnverifiedFallback(text: "", keyCode: 51))
     }
 
     @Test func digestNormalizationDropsUnknownSourceIDs() throws {
